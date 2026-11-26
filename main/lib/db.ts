@@ -276,8 +276,14 @@ async function setupDatabase(scope: AgentScope, db: sqlite3.Database, resolve: (
     // Set instance before running migrations so dbOps can use it
     instances[scope] = db;
 
-    // Run database migrations
-    await runMigrations();
+    // Run database migrations. A failed migration is not recorded, so it is retried on the
+    // next open; meanwhile the base schema above is enough to work with, so log it loudly
+    // and carry on rather than making every query on this database fail.
+    try {
+      await runMigrations();
+    } catch (err: any) {
+      console.error(`[DB] Migrations failed for the ${scope} database; continuing with the base schema:`, err?.message ?? err);
+    }
 
     console.log('[DB] Running persistence table initialization...');
     // Initialize persistence tables for long-running agentic tasks
@@ -288,6 +294,10 @@ async function setupDatabase(scope: AgentScope, db: sqlite3.Database, resolve: (
     resolve(db);
   } catch (err: any) {
     console.error('[DB] Setup error:', err);
+    // Setup stored the instance early for the migrations. Drop it so the next getDb()
+    // retries setup instead of handing out a half-initialised database.
+    if (instances[scope] === db) delete instances[scope];
+    db.close(() => {});
     reject(err instanceof Error ? err : new Error(String(err)));
   }
 }
@@ -403,30 +413,40 @@ async function withRetry<T>(operation: () => Promise<T>, maxRetries = 5, initial
   }
 }
 
+// getDb() is awaited inside the retried operation, not inside a Promise executor: if
+// database setup fails, the returned promise rejects instead of never settling.
 export const dbOps = {
   get: (sql: string, params: any[] = []): Promise<any> => {
-    return withRetry(() => new Promise(async (resolve, reject) => {
+    return withRetry(async () => {
       const db = await getDb();
-      db.get(sql, params, (err, row) => err ? reject(err) : resolve(row));
-    }));
+      return new Promise<any>((resolve, reject) => {
+        db.get(sql, params, (err, row) => err ? reject(err) : resolve(row));
+      });
+    });
   },
   all: (sql: string, params: any[] = []): Promise<any[]> => {
-    return withRetry(() => new Promise(async (resolve, reject) => {
+    return withRetry(async () => {
       const db = await getDb();
-      db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows));
-    }));
+      return new Promise<any[]>((resolve, reject) => {
+        db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows));
+      });
+    });
   },
   run: (sql: string, params: any[] = []): Promise<void> => {
-    return withRetry(() => new Promise(async (resolve, reject) => {
+    return withRetry(async () => {
       const db = await getDb();
-      db.run(sql, params, (err) => err ? reject(err) : resolve());
-    }));
+      return new Promise<void>((resolve, reject) => {
+        db.run(sql, params, (err) => err ? reject(err) : resolve());
+      });
+    });
   },
   exec: (sql: string): Promise<void> => {
-    return withRetry(() => new Promise(async (resolve, reject) => {
+    return withRetry(async () => {
       const db = await getDb();
-      db.exec(sql, (err) => err ? reject(err) : resolve());
-    }));
+      return new Promise<void>((resolve, reject) => {
+        db.exec(sql, (err) => err ? reject(err) : resolve());
+      });
+    });
   }
 };
 

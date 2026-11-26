@@ -26,29 +26,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_vec USING vec0(
 -- (chat_messages table already has idx_chat_messages_created_at)
 
 -- ============================================================================
--- VECTOR HEALTH CHECK SUPPORT
+-- NO SEED ROWS
 -- ============================================================================
--- Create a test vector entry for health checks
--- This will be used by the health check system to verify vector operations
-INSERT OR IGNORE INTO chat_messages (
-  id,
-  chat_id,
-  role,
-  content,
-  created_at
-) VALUES (
-  '__health_check__',
-  '__health_check__',
-  'system',
-  'Health check test message for vector operations',
-  strftime('%s', 'now') * 1000
-);
-
--- Insert a test vector for health checks (zero vector for testing)
--- This will be replaced with actual embeddings during health checks
-INSERT OR IGNORE INTO chat_messages_vec (id, embedding)
-SELECT '__health_check__', zeroblob(1536 * 4)
-WHERE NOT EXISTS (SELECT 1 FROM chat_messages_vec WHERE id = '__health_check__');
+-- This migration used to insert a '__health_check__' row into chat_messages and
+-- chat_messages_vec. chat_messages.chat_id references conversations(id) and no
+-- such conversation exists, so with foreign keys on (the native SQLite helper
+-- compiles with SQLITE_DEFAULT_FOREIGN_KEYS=1) the insert failed, the migration
+-- was never recorded, and every fresh database failed setup. Nothing reads those
+-- rows, so the migration now only creates the vector table, which is idempotent.
 
 -- ============================================================================
 -- MIGRATION TRACKING

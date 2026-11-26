@@ -97,6 +97,8 @@ export async function executeMigration(migration: MigrationInfo): Promise<void> 
   try {
     // Execute the migration SQL
     await dbOps.exec(sql);
+    // Record it here too, so a migration file that forgets its own tracking row isn't re-run on every open.
+    await dbOps.run('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)', [migration.version]);
     console.log(`[Migration] ✓ ${migration.version} applied successfully`);
   } catch (err) {
     console.error(`[Migration] ✗ ${migration.version} failed:`, err);

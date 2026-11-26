@@ -80,7 +80,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_created ON chat_messages(chat_
 -- SQLite DATETIME columns support fractional seconds by default when using ISO format
 
 -- Add a test record to verify timestamp precision (will be cleaned up)
-INSERT INTO conversations (id, title, created_at, updated_at)
+INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at)
 VALUES (
   '__timestamp_test__',
   'Timestamp Precision Test',

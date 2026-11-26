@@ -219,3 +219,93 @@ describe('Database Schema Migration', () => {
     expect(result.created_at.length).toBeGreaterThanOrEqual(19); // ISO format minimum
   });
 });
+
+/**
+ * The Tauri build runs SQLite through the native helper (rusqlite, bundled), which compiles
+ * with SQLITE_DEFAULT_FOREIGN_KEYS=1. Migrations must apply cleanly with foreign keys on, and
+ * re-apply cleanly on a database where an earlier attempt already created some objects.
+ */
+describe('Database migrations with foreign keys on', () => {
+  let db: sqlite3.Database;
+  let testDbPath: string;
+  const migrationsDir = path.join(__dirname, '..', 'migrations');
+  const migrationFiles = fs.readdirSync(migrationsDir).filter((f) => /^\d{3}_.*\.sql$/.test(f)).sort();
+
+  const exec = (sql: string) => new Promise<void>((resolve, reject) => db.exec(sql, (err) => (err ? reject(err) : resolve())));
+  const all = (sql: string) => new Promise<any[]>((resolve, reject) => db.all(sql, (err, rows) => (err ? reject(err) : resolve(rows))));
+  const runMigration = (file: string) => exec(fs.readFileSync(path.join(migrationsDir, file), 'utf-8'));
+
+  beforeAll(async () => {
+    const testDir = path.join(os.tmpdir(), 'everfern-test');
+    fs.mkdirSync(testDir, { recursive: true });
+    testDbPath = path.join(testDir, `test-fk-${Date.now()}.sqlite`);
+    db = new sqlite3.Database(testDbPath);
+
+    await new Promise<void>((resolve, reject) => {
+      db.loadExtension(sqliteVec.getLoadablePath(), (err) => (err ? reject(err) : resolve()));
+    });
+
+    await exec('PRAGMA foreign_keys = ON');
+    const [{ foreign_keys }] = await all('PRAGMA foreign_keys');
+    expect(foreign_keys).toBe(1);
+
+    // The base tables db.ts creates before it runs migrations (the parts the migrations rely on).
+    await exec(`
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        is_pinned INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        provider TEXT,
+        model TEXT,
+        project_id TEXT,
+        is_pinned INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+  });
+
+  afterAll(async () => {
+    if (db) await new Promise<void>((resolve) => db.close(() => resolve()));
+    if (testDbPath && fs.existsSync(testDbPath)) fs.unlinkSync(testDbPath);
+  });
+
+  it('applies every migration on a fresh database', async () => {
+    expect(migrationFiles.length).toBeGreaterThanOrEqual(5);
+    for (const file of migrationFiles) {
+      await expect(runMigration(file), file).resolves.toBeUndefined();
+    }
+
+    const applied = (await all('SELECT version FROM schema_migrations ORDER BY version')).map((r) => r.version);
+    expect(applied).toEqual(migrationFiles.map((f) => f.replace('.sql', '')));
+    expect(await all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('leaves no seed rows behind', async () => {
+    expect(await all("SELECT id FROM chat_messages WHERE id = '__health_check__'")).toEqual([]);
+    expect(await all("SELECT id FROM conversations WHERE id LIKE '\_\_%' ESCAPE '\'")).toEqual([]);
+  });
+
+  it('re-applies cleanly when the vector table already exists', async () => {
+    // A partial earlier run, or a record lost from schema_migrations, means re-running a migration.
+    const vecTable = await all("SELECT name FROM sqlite_master WHERE name = 'chat_messages_vec'");
+    expect(vecTable).toHaveLength(1);
+    for (const file of migrationFiles) {
+      await expect(runMigration(file), file).resolves.toBeUndefined();
+    }
+    expect(await all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('enforces chat_messages.chat_id against conversations', async () => {
+    await expect(exec(`
+      INSERT INTO chat_messages (id, chat_id, role, content, created_at)
+      VALUES ('orphan', 'no-such-conversation', 'user', 'x', 0)
+    `)).rejects.toThrow(/FOREIGN KEY constraint failed/);
+  });
+});
