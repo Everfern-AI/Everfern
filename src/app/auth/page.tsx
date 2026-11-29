@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence, Variants } from "framer-motion";
 import { ChevronLeft, Loader2, ArrowRight, Check } from "lucide-react";
 import { GlassShell, GlassTitle, GlassPill, stagger, rise, EASE, ONBOARDING_STEPS } from "../components/onboarding/GlassShell";
 import { secureSession } from "@/lib/secure-session";
+import { CLOUD_SESSION_KEY, useDesktopCloudSignIn } from "@/lib/use-desktop-cloud-sign-in";
 
 const containerVariants: Variants = {
     hidden: {},
@@ -22,14 +23,6 @@ const itemVariants: Variants = {
         transition: { type: "spring", bounce: 0.2, duration: 0.6 },
     },
 };
-
-// Landing site base URL for the web app UI
-const LANDING_URL = process.env.NEXT_PUBLIC_LANDING_URL || "https://everfern.app";
-// API base URL for authentication endpoints
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.everfern.app";
-
-// Key used to persist the access token and user between reloads
-const STORAGE_KEY = "everfern_cloud_session";
 
 interface CloudUser {
     id: string;
@@ -50,16 +43,13 @@ interface StoredSession {
 export default function AuthPage() {
     const router = useRouter();
     const [isGuestLoading, setIsGuestLoading] = useState(false);
-    const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-    const [googleWaiting, setGoogleWaiting] = useState(false);
     const [signedInUser, setSignedInUser] = useState<CloudUser | null>(null);
-    const pollRef = useRef<NodeJS.Timeout | null>(null);
-    const desktopCodeRef = useRef<string | null>(null);
+    const signIn = useDesktopCloudSignIn<CloudUser>(setSignedInUser);
 
     // ── On mount: restore session from storage ─────────────────
     useEffect(() => {
         try {
-            const stored = secureSession.getItem(STORAGE_KEY);
+            const stored = secureSession.getItem(CLOUD_SESSION_KEY);
             if (stored) {
                 const session: StoredSession = JSON.parse(stored);
                 setSignedInUser(session.user);
@@ -69,84 +59,13 @@ export default function AuthPage() {
         }
     }, []);
 
-    // ── Poll the landing API while waiting for Google auth ─────
-    useEffect(() => {
-        if (googleWaiting && desktopCodeRef.current) {
-            pollRef.current = setInterval(() => pollForAuth(desktopCodeRef.current!), 2500);
-        } else {
-            if (pollRef.current) clearInterval(pollRef.current);
-        }
-        return () => { if (pollRef.current) clearInterval(pollRef.current); };
-    }, [googleWaiting]);
-
-    // ── Listen for protocol deep-link (everfern-app://auth-success) ──
-    useEffect(() => {
-        const api = (window as any).electronAPI;
-        if (!api?.on) return;
-        const handler = (url: string) => {
-            console.log('[Auth] Protocol link received:', url);
-            if (desktopCodeRef.current) {
-                pollForAuth(desktopCodeRef.current);
-            }
-        };
-        api.on('acp:protocol-link', handler);
-        return () => { api.off('acp:protocol-link', handler); };
-    }, []);
-
-    async function pollForAuth(code: string) {
-        try {
-            const res = await fetch(`${API_URL}/api/auth/desktop-poll?code=${code}`);
-            if (res.status === 202) return; // still pending
-
-            if (res.ok) {
-                const data = await res.json();
-                if (data.status === "complete") {
-                    // Persist session
-                    const session: StoredSession = {
-                        accessToken: data.accessToken,
-                        refreshToken: data.refreshToken,
-                        user: data.user,
-                    };
-                    secureSession.setItem(STORAGE_KEY, JSON.stringify(session));
-                    setSignedInUser(data.user);
-                    setGoogleWaiting(false);
-                    if (pollRef.current) clearInterval(pollRef.current);
-                }
-            }
-        } catch {
-            // Network error — keep polling
-        }
-    }
-
     const handleGuestLogin = () => {
         setIsGuestLoading(true);
         setTimeout(() => router.push("/setup"), 600);
     };
 
-    const handleGoogleLogin = async () => {
-        setIsGoogleLoading(true);
-        try {
-            // Generate a one-time nonce for this auth attempt
-            const desktopCode = crypto.randomUUID();
-            desktopCodeRef.current = desktopCode;
-
-            const oauthUrl = `${LANDING_URL}/login?source=desktop&desktop_code=${desktopCode}`;
-
-            if ((window as any).electronAPI?.shell?.openExternal) {
-                await (window as any).electronAPI.shell.openExternal(oauthUrl);
-            } else {
-                window.open(oauthUrl, "_blank");
-            }
-            setGoogleWaiting(true);
-        } catch (err) {
-            console.error("Google auth error:", err);
-        } finally {
-            setIsGoogleLoading(false);
-        }
-    };
-
     const handleSignOut = () => {
-        secureSession.removeItem(STORAGE_KEY);
+        secureSession.removeItem(CLOUD_SESSION_KEY);
         setSignedInUser(null);
         if ((window as any).electronAPI?.saveConfig) {
             (window as any).electronAPI.saveConfig({});
@@ -155,7 +74,7 @@ export default function AuthPage() {
 
     const handleContinueAsUser = async () => {
         if (signedInUser?.onboardingDone) {
-            const stored = secureSession.getItem(STORAGE_KEY);
+            const stored = secureSession.getItem(CLOUD_SESSION_KEY);
             if (stored) {
                 try {
                     const session = JSON.parse(stored);
@@ -187,7 +106,7 @@ export default function AuthPage() {
 
     const displayName = signedInUser?.displayName ?? signedInUser?.fullName ?? signedInUser?.email ?? "";
 
-    const busy = isGoogleLoading || isGuestLoading;
+    const busy = signIn.opening || isGuestLoading;
     const swap = {
         initial: { opacity: 0, y: 12, filter: "blur(8px)" },
         animate: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.6, ease: EASE } },
@@ -199,7 +118,7 @@ export default function AuthPage() {
             photo="lake"
             progress={[2, ONBOARDING_STEPS]}
             bottomLeft={
-                !signedInUser && !googleWaiting ? (
+                !signedInUser && !signIn.link ? (
                     <button className="ef-chip-btn" onClick={() => router.push("/")}>
                         <ChevronLeft size={14} /> Back
                     </button>
@@ -228,16 +147,17 @@ export default function AuthPage() {
                             <GlassPill onClick={handleContinueAsUser}>Continue <ArrowRight size={15} /></GlassPill>
                         </div>
                     </motion.div>
-                ) : googleWaiting ? (
+                ) : signIn.link ? (
                     <motion.div key="waiting" {...swap} style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-                        <Loader2 size={28} className="animate-spin" style={{ color: "#fff", marginBottom: 20 }} />
-                        <GlassTitle title="Finish signing in" subtitle="We opened EverFern Cloud in your browser. Come back here once you are signed in." />
-                        <GlassPill
-                            variant="ghost"
-                            onClick={() => { setGoogleWaiting(false); if (pollRef.current) clearInterval(pollRef.current); }}
-                        >
-                            Cancel
-                        </GlassPill>
+                        {!signIn.error && <Loader2 size={28} className="animate-spin" style={{ color: "#fff", marginBottom: 20 }} />}
+                        <GlassTitle title={signIn.error ? "Open the sign-in page" : "Finish signing in"} subtitle="Sign in to EverFern Cloud in your browser, then come back here." />
+                        {signIn.error && <p role="alert" className="ef-note ef-auth-error">{signIn.error}</p>}
+                        <div className="ef-auth-actions">
+                            <GlassPill onClick={signIn.openBrowser} disabled={signIn.opening}>Open browser</GlassPill>
+                            <GlassPill variant="ghost" onClick={signIn.copyLink}>{signIn.copyStatus === "copied" ? "Link copied" : "Copy sign-in link"}</GlassPill>
+                            <GlassPill variant="ghost" onClick={signIn.cancel}>Cancel</GlassPill>
+                        </div>
+                        {signIn.copyStatus === "manual" && <input className="ef-auth-link" aria-label="Sign-in link" readOnly value={signIn.link} onFocus={(event) => event.currentTarget.select()} />}
                     </motion.div>
                 ) : (
                     <motion.div key="choose" variants={stagger} initial="hidden" animate="show" exit="exit" style={{ width: "100%", maxWidth: 440, display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -256,8 +176,8 @@ export default function AuthPage() {
                         </motion.div>
 
                         <motion.div variants={rise} style={{ marginTop: 22, width: "100%" }}>
-                            <button type="button" className="ef-pill ef-pill-light" style={{ width: "100%", height: 46, fontSize: 14.5 }} onClick={handleGoogleLogin} disabled={busy}>
-                                {isGoogleLoading ? <Loader2 size={16} className="animate-spin" /> : <img src="/images/logos/everfern-withoutbg.png" alt="" width={22} height={22} style={{ transform: "scale(1.3)" }} />}
+                            <button type="button" className="ef-pill ef-pill-light" style={{ width: "100%", height: 46, fontSize: 14.5 }} onClick={signIn.openBrowser} disabled={busy}>
+                                {signIn.opening ? <Loader2 size={16} className="animate-spin" /> : <img src="/images/logos/everfern-withoutbg.png" alt="" width={22} height={22} style={{ transform: "scale(1.3)" }} />}
                                 Sign in with EverFern Cloud
                             </button>
                         </motion.div>

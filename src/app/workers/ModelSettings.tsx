@@ -5,13 +5,13 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import type { Worker } from '@/lib/workers';
-import { API_URL, LANDING_URL, cloudFetch, cloudToken, type CloudVm, type Limits, type Paywall } from "@/lib/cloud-vms";
+import { LANDING_URL, cloudFetch, cloudToken, type CloudVm, type Limits, type Paywall } from "@/lib/cloud-vms";
 import {
   Check, Cloud, KeyRound, Cpu, Eye, EyeOff, RefreshCw, MousePointerClick, Brain,
   Monitor, CircleCheck, CircleAlert, LoaderCircle, Terminal, Download, Package, Lock,
   Play, Square, Trash2, Plus, X, ExternalLink, Server, Maximize2, Minimize2,
 } from "lucide-react";
-import { secureSession } from "@/lib/secure-session";
+import { useDesktopCloudSignIn } from "@/lib/use-desktop-cloud-sign-in";
 
 /**
  * AI model and machine settings for the workers settings page.
@@ -65,9 +65,8 @@ const VISION_URL: Record<string, string> = {
 /** Live EverFern Cloud session, with an in-place Google sign-in that never leaves settings. */
 export function useCloudAuth() {
   const [signedIn, setSignedIn] = useState(false);
-  const [waiting, setWaiting] = useState(false);
-  const [err, setErr] = useState("");
-  const code = useRef<string | null>(null);
+  const onComplete = useCallback(() => setSignedIn(true), []);
+  const signIn = useDesktopCloudSignIn(onComplete);
 
   const refresh = useCallback(() => setSignedIn(!!cloudToken()), []);
   useEffect(() => {
@@ -77,56 +76,28 @@ export function useCloudAuth() {
     return () => { window.removeEventListener("focus", refresh); window.removeEventListener("storage", refresh); };
   }, [refresh]);
 
-  const poll = useCallback(async () => {
-    if (!code.current) return;
-    try {
-      const res = await fetch(`${API_URL}/api/auth/desktop-poll?code=${code.current}`);
-      if (res.status === 202 || !res.ok) return;
-      const data = await res.json();
-      if (data.status !== "complete") return;
-      secureSession.setItem("everfern_cloud_session", JSON.stringify({ accessToken: data.accessToken, refreshToken: data.refreshToken, user: data.user }));
-      code.current = null;
-      setWaiting(false);
-      setSignedIn(true);
-    } catch { /* keep polling */ }
-  }, []);
-
-  useEffect(() => {
-    if (!waiting) return;
-    const t = setInterval(poll, 2500);
-    const a = api();
-    const onLink = () => { poll(); };
-    a?.on?.("acp:protocol-link", onLink);
-    return () => { clearInterval(t); a?.off?.("acp:protocol-link", onLink); };
-  }, [waiting, poll]);
-
-  const signIn = useCallback(async () => {
-    setErr("");
-    try {
-      code.current = crypto.randomUUID();
-      const url = `${LANDING_URL}/login?source=desktop&desktop_code=${code.current}`;
-      if (api()?.shell?.openExternal) await api().shell.openExternal(url);
-      else window.open(url, "_blank");
-      setWaiting(true);
-    } catch { setErr("Couldn't open the sign-in page."); }
-  }, []);
-  const cancel = useCallback(() => { code.current = null; setWaiting(false); }, []);
-
-  return { signedIn, waiting, err, signIn, cancel };
+  return { signedIn, ...signIn };
 }
 
 /** Shown wherever EverFern Cloud is picked without a session. */
 export function CloudGate({ auth, what }: { auth: ReturnType<typeof useCloudAuth>; what: string }) {
   return (
     <div className="st-gate">
-      <span className="st-gate-ico">{auth.waiting ? <LoaderCircle size={16} className="st-spin" /> : <Lock size={16} />}</span>
+      <span className="st-gate-ico">{auth.link && !auth.error ? <LoaderCircle size={16} className="st-spin" /> : <Lock size={16} />}</span>
       <div className="st-gate-txt">
-        <div className="st-label">{auth.waiting ? "Finish signing in in your browser" : "Sign in to use EverFern Cloud"}</div>
-        <div className="st-help">{auth.waiting ? "This updates on its own once you are signed in." : auth.err || `${what} runs on your EverFern account and credits.`}</div>
+        <div className="st-label">{auth.link ? "Sign in in your browser" : "Sign in to use EverFern Cloud"}</div>
+        {auth.error
+          ? <div className="st-help" role="alert">{auth.error}</div>
+          : <div className="st-help">{auth.link ? "This updates on its own once you are signed in." : `${what} runs on your EverFern account and credits.`}</div>}
+        {auth.copyStatus === "manual" && <input className="st-input" aria-label="Sign-in link" readOnly value={auth.link} onFocus={(event) => event.currentTarget.select()} />}
       </div>
-      {auth.waiting
-        ? <button type="button" className="st-btn" onClick={auth.cancel}>Cancel</button>
-        : <button type="button" className="st-btn is-dark" onClick={auth.signIn}>Sign in</button>}
+      {auth.link ? (
+        <div className="st-gate-actions">
+          <button type="button" className="st-btn is-dark" onClick={auth.openBrowser} disabled={auth.opening}>Open browser</button>
+          <button type="button" className="st-btn" onClick={auth.copyLink}>{auth.copyStatus === "copied" ? "Link copied" : "Copy link"}</button>
+          <button type="button" className="st-btn" onClick={auth.cancel}>Cancel</button>
+        </div>
+      ) : <button type="button" className="st-btn is-dark" onClick={auth.openBrowser} disabled={auth.opening}>Sign in</button>}
     </div>
   );
 }

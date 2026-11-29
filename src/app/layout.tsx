@@ -66,6 +66,9 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html: `
+            if (navigator.userAgent.includes('Macintosh')) {
+              document.documentElement.dataset.efPlatform = 'mac';
+            }
             try {
               const theme = localStorage.getItem('everfern_theme') || 'light';
               if (theme === 'dark') {

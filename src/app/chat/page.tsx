@@ -6988,7 +6988,7 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                     style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", backgroundColor: "var(--color-bg-base)", position: "relative" }}
                 >
                     {/* Header */}
-                    <header style={{ height: 52, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px", WebkitAppRegion: "drag" } as any}>
+                    <header className={`ef-chat-header${sidebarOpen ? "" : " is-sidebar-collapsed"}`} style={{ height: 52, display: "flex", alignItems: "center", justifyContent: "space-between", paddingInlineEnd: 16, WebkitAppRegion: "drag" } as any}>
                         <div style={{ display: "flex", alignItems: "center", gap: 16, WebkitAppRegion: "no-drag" } as any}>
                             {executionPlan && !isExecutionPlanPaneOpen && (
                                 <button onClick={() => {

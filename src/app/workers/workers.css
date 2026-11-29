@@ -1280,9 +1280,11 @@
 /* EverFern Cloud sign-in gate */
 .st-card-lock { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; height: 20px; padding: 0 7px; border-radius: 999px; background: rgba(0, 0, 0, 0.05); color: #6b6f73; font-size: 10.5px; font-weight: 500; }
 .st-prov-check.is-lock { color: #9a9ea2; }
-.st-gate { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: #fff; border: 1px dashed rgba(0, 0, 0, 0.16); }
+.st-gate { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: #fff; border: 1px dashed rgba(0, 0, 0, 0.16); }
 .st-gate-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0; background: #f2f2f1; color: #3a3d40; }
-.st-gate-txt { flex: 1; min-width: 0; }
+.st-gate-txt { flex: 1 1 160px; min-width: 0; }
+.st-gate-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-gate-txt .st-input { width: 100%; margin-top: 6px; }
 
 /* ── Small windows ─────────────────────────────────────────────── */
 @media (max-width: 860px) {

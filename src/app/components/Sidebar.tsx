@@ -15,7 +15,6 @@ import {
     BriefcaseIcon, 
     ArchiveBoxIcon, 
     SquaresPlusIcon, 
-    UserCircleIcon, 
     LinkIcon, 
     ChartBarIcon, 
     ClockIcon,
@@ -85,7 +84,6 @@ export default function Sidebar({
     onSearchClose, 
     onSearchOpen 
 }: SidebarProps) {
-    const [isMac, setIsMac] = useState(false);
     const [username, setUsername] = useState<string>("User");
     const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
     const [localShowSearch, setLocalShowSearch] = useState<boolean>(false);
@@ -111,20 +109,6 @@ export default function Sidebar({
     const [renamingId, setRenamingId] = useState<string | null>(null);
     const [renamingTitle, setRenamingTitle] = useState<string>("");
     const renameInputRef = useRef<HTMLInputElement | null>(null);
-
-    useEffect(() => {
-        const detectPlatform = async () => {
-            if ((window as any).electronAPI?.system?.getPlatform) {
-                const platform = await (window as any).electronAPI.system.getPlatform();
-                if (platform === 'darwin') {
-                    setIsMac(true);
-                }
-            } else if (navigator.userAgent.includes('Mac')) {
-                setIsMac(true);
-            }
-        };
-        detectPlatform();
-    }, []);
 
     useEffect(() => {
         let inFlight = false;
@@ -608,13 +592,10 @@ export default function Sidebar({
                 }}
             >
                 {/* Top Control Bar */}
-                <div style={{
-                    height: isMac ? (isOpen ? 48 + titlebarInset : 80 + titlebarInset) : 48 + titlebarInset,
+                <div className={`ef-sidebar-toolbar${isOpen ? " is-expanded" : ""}`} style={{
+                    "--ef-sidebar-titlebar-inset": `${titlebarInset}px`,
                     display: "flex",
-                    alignItems: isMac && !isOpen ? "flex-end" : "center",
-                    padding: isMac 
-                        ? `${titlebarInset}px ${isOpen ? 16 : 16}px ${isMac && !isOpen ? 12 : 0}px ${isOpen ? 76 : 16}px`
-                        : `${titlebarInset}px 16px 0`,
+                    alignItems: "center",
                     justifyContent: isOpen ? "space-between" : "center",
                     flexShrink: 0,
                     WebkitAppRegion: "drag",
@@ -635,17 +616,6 @@ export default function Sidebar({
                                 <line x1="9" y1="3" x2="9" y2="21" />
                             </svg>
                         </button>
-                        {isOpen && (
-                            <button
-                                type="button"
-                                aria-label="Account"
-                                style={{ background: "transparent", border: "none", color: "var(--sidebar-btn-color)", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 }}
-                                onMouseEnter={e => e.currentTarget.style.color = "var(--sidebar-btn-hover-color)"}
-                                onMouseLeave={e => e.currentTarget.style.color = "var(--sidebar-btn-color)"}
-                            >
-                                <UserCircleIcon width={18} height={18} />
-                            </button>
-                        )}
                     </div>
                 </div>
 
@@ -815,10 +785,9 @@ export default function Sidebar({
                         </button>
                     )}
                     <div style={{ display: "flex", width: "100%", alignItems: "center", gap: 10, padding: isOpen ? "8px 10px" : "8px 0", justifyContent: isOpen ? "flex-start" : "center", borderRadius: 12 }}>
-                        {/* Collapsed rail: a cog sits above the avatar so Settings is a full-size target. */}
                         <div
-                            {...(!isOpen && onSettingsClick ? { role: "button", tabIndex: -1, "aria-hidden": true, title: username, onClick: onSettingsClick } : {})}
-                            style={{ width: 28, height: 28, borderRadius: 999, background: "var(--sidebar-avatar-bg)", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid var(--sidebar-avatar-border)", overflow: "hidden", cursor: !isOpen && onSettingsClick ? "pointer" : undefined }}>
+                            title={!isOpen ? username : undefined}
+                            style={{ width: 28, height: 28, borderRadius: 999, background: "var(--sidebar-avatar-bg)", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid var(--sidebar-avatar-border)", overflow: "hidden" }}>
                             {avatarUrl ? (
                                 <img src={avatarUrl} alt={username} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                             ) : (

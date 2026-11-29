@@ -876,6 +876,7 @@ export interface ToolSettingsConfig {
 // ── Type Export (for renderer use) ────────────────────────────────
 
 export type ElectronAPI = {
+  on: (channel: string, callback: (data: unknown) => void) => () => void;
   window: {
     minimize:    () => Promise<void>;
     maximize:    () => Promise<void>;
@@ -900,7 +901,7 @@ export type ElectronAPI = {
     openTerminalInstaller: (action: 'install-all' | 'pull-model') => Promise<{ success: boolean }>;
     onOllamaInstallLine: (cb: (data: { line: string, type: 'stdout'|'stderr' }) => void) => void;
     removeOllamaListeners: () => void;
-    openExternal: (url: string) => Promise<void>;
+    openExternal: (url: string) => Promise<{ success: boolean; error?: string } | void>;
     fetchMetadata: (url: string) => Promise<{ title?: string; description?: string; favicon?: string } | null>;
     checkWSL:       () => Promise<boolean>;
     getWSLInfo:     () => Promise<{ healthy: boolean; osName?: string; uptime?: string }>;

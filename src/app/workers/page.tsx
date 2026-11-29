@@ -1284,8 +1284,7 @@ My answer: ${text}`, text);
         </div>
 
         <div className="wk-bar-side wk-bar-right">
-          <button className={`wk-lpill is-icon${sheet === "settings" ? " is-active" : ""}`} onClick={() => { setSettingsSection('account'); setSheet(sheet === "settings" ? null : "settings"); }} aria-label="Settings" title="Settings"><User size={20} /></button>
-          <button className="wk-lpill is-icon" onClick={() => { setSettingsSection('notifications'); setSheet('settings'); }} aria-label="Notification settings" title="Notifications"><Bell size={20} /></button>
+          <button type="button" className={`wk-lpill is-icon${sheet === "settings" ? " is-active" : ""}`} onClick={() => { setSettingsSection('account'); setSheet(sheet === "settings" ? null : "settings"); }} aria-label="Settings" title="Settings"><SettingsIcon size={20} /></button>
           <button className="wk-lpill wk-ask" style={{ padding: "0 14px 0 12px" }} onClick={goToChat} aria-label="Ask EverFern" title="Ask EverFern"><MessageCircle size={18} /><span className="wk-ask-label">Ask EverFern</span></button>
         </div>
       </div>

@@ -29,8 +29,8 @@ afterEach(cleanup);
 
 it('keeps the reference navigation, dock and marketplace connected to real actions', async () => {
   const { container } = render(<WorkersPage />);
-  await waitFor(() => expect(container.querySelector('.wk-wcard-name')).toBeTruthy());
-  fireEvent.click(container.querySelector('.wk-wcard-name')!);
+  await waitFor(() => expect(screen.getByText('New worker', { selector: '.wk-wcard-name' })).toBeVisible());
+  fireEvent.click(screen.getByText('New worker', { selector: '.wk-wcard-name' }));
   expect(screen.queryByLabelText('Expand conversation')).toBeNull();
   expect(container.querySelectorAll('.wk-task')).toHaveLength(5);
   expect(container.querySelector('.wk-task-delete > svg')).toBeTruthy();
@@ -59,6 +59,8 @@ it('keeps the reference navigation, dock and marketplace connected to real actio
   expect(screen.queryByText('Install apps for')).toBeNull();
   expect(container.querySelector('.wk-chat-peek')).toBeNull();
   writeFileSync('scratch/reference-source-market.html', container.innerHTML);
+  expect(screen.getAllByRole('button', { name: 'Settings', exact: true })).toHaveLength(1);
+  expect(screen.queryByLabelText('Notification settings')).toBeNull();
   fireEvent.click(screen.getByLabelText('Settings'));
   expect(screen.getByRole('dialog', { name: 'Settings' })).toBeVisible();
   expect(container.querySelector('.wk.is-settings-open')).toBeTruthy();

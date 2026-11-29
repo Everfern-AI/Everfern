@@ -9,6 +9,11 @@ html { --ef-ui-scale: .9; zoom: var(--ef-ui-scale); }
    things with these instead. */
 :root { --ef-vh: calc(100vh / var(--ef-ui-scale)); --ef-vw: calc(100vw / var(--ef-ui-scale)); }
 @media (max-width:700px) { html { --ef-ui-scale: 1; } }
+/* Native macOS traffic lights are outside the renderer's CSS zoom. */
+html[data-ef-platform="mac"] {
+  --ef-mac-titlebar-height: calc(44px / var(--ef-ui-scale));
+  --ef-mac-controls-width: calc(104px / var(--ef-ui-scale));
+}
 .ef-shell {
   --font-sans: 'Satoshi', system-ui, sans-serif;
   position: fixed;
@@ -27,6 +32,7 @@ html { --ef-ui-scale: .9; zoom: var(--ef-ui-scale); }
 }
 .ef-shell-titlebar {
   height: 14px;
+  min-height: var(--ef-mac-titlebar-height, 0px);
   flex-shrink: 0;
   -webkit-app-region: drag;
 }
@@ -507,6 +513,36 @@ html { --ef-ui-scale: .9; zoom: var(--ef-ui-scale); }
 
 /* Windows caption buttons, flush in the window's top-right corner. */
 .ef-caption-dock { position: fixed; top: 0; right: 0; z-index: 10001; display: flex; height: 32px; -webkit-app-region: no-drag; }
+.ef-caption-spacer { width: 138px; flex-shrink: 0; }
+html[data-ef-platform="mac"] :is(.ef-caption-spacer, .ef-caption-dock) { display: none; }
+
+.ef-sidebar-toolbar {
+  height: calc(48px + var(--ef-sidebar-titlebar-inset));
+  padding: var(--ef-sidebar-titlebar-inset) 16px 0;
+}
+html[data-ef-platform="mac"] .ef-sidebar-toolbar.is-expanded {
+  height: calc(max(48px, var(--ef-mac-titlebar-height)) + var(--ef-sidebar-titlebar-inset));
+  padding-left: calc(var(--ef-mac-controls-width) + 6px);
+}
+html[data-ef-platform="mac"] .ef-sidebar-toolbar:not(.is-expanded) {
+  height: calc(42px + var(--ef-mac-titlebar-height) + var(--ef-sidebar-titlebar-inset));
+  padding-top: calc(var(--ef-mac-titlebar-height) + var(--ef-sidebar-titlebar-inset));
+}
+.ef-chat-header { padding-left: 16px; }
+html[data-ef-platform="mac"] .ef-chat-header.is-sidebar-collapsed {
+  padding-left: max(16px, calc(var(--ef-mac-controls-width) - 68px));
+}
+.ef-auth-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.ef-auth-error { max-width: 320px; margin-bottom: 8px; text-align: center; }
+.ef-auth-link {
+  width: min(100%, 320px);
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid #ffffff55;
+  border-radius: 8px;
+  background: #0004;
+  color: #fff;
+}
 .ef-caption-btn { width: 46px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--color-text-secondary, #555); cursor: default; transition: background-color .1s, color .1s; }
 .ef-caption-btn:hover { background: color-mix(in srgb, var(--color-text-primary, #000) 8%, transparent); color: var(--color-text-primary, #111); }
 .ef-caption-btn:active { background: color-mix(in srgb, var(--color-text-primary, #000) 14%, transparent); }
