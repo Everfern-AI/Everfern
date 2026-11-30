@@ -872,7 +872,7 @@ function AppWindow({
   // Full size: one big white card over a dimmed desktop (the same window, so the page keeps its state).
   const isAiOperating = (!!ai && (ai.app === win.app || (!ai.app && focused))) || locked;
   // Windows have one fixed size, centred on the desktop and not movable; the only other size is Full.
-  const W = "min(800px, 45%)", H = "min(600px, calc(77% - 110px))";
+  const W = "min(800px, var(--wk-app-window-width, 45%))", H = "min(600px, var(--wk-app-window-height, calc(77% - 110px)))";
   const pos = full
     ? { left: 20, top: 56, width: "calc(var(--ef-vw) - 40px)", height: "calc(var(--ef-vh) - 76px)" }
     : { left: `calc(50% - ${W} / 2)`, top: `calc(50% - ${H} / 2)`, width: W, height: H };

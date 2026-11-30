@@ -99,4 +99,18 @@ describe("attaching to a run after a reload", () => {
     expect(endError("")).toBeUndefined();
     expect(endError(undefined)).toBeUndefined();
   });
+
+  it("treats a stopped stream as incomplete and keeps its partial reply", async () => {
+    const b = bridge([]);
+    let finish!: () => void;
+    (window as any).electronAPI.acp.stream.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+    const onText = vi.fn();
+    const result = runWorker(worker("stopped"), ["One step"], { onText, onTool: vi.fn() });
+    const conversationId = activeRunOf("stopped");
+    b.send({ conversationId, delta: "Opening the browser" });
+    b.send({ conversationId, delta: "\n\n🛑 Stopped by user.", done: true });
+    finish();
+    await expect(result).resolves.toEqual({ live: true, text: "Opening the browser", error: "The run stopped before completion." });
+    expect(onText).toHaveBeenCalledTimes(1);
+  });
 });

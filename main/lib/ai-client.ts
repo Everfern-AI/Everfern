@@ -885,6 +885,7 @@ export class AIClient {
               const endpoint = baseUrl.endsWith('/api') ? `${baseUrl}/chat/completions` : (baseUrl.endsWith('/') ? `${baseUrl}api/chat/completions` : `${baseUrl}/api/chat/completions`);
               const response = await nativeFetch(endpoint, {
                 method: 'POST',
+                signal: request.abortSignal,
                 headers: {
                   'Content-Type': 'application/json',
                   ...(this.config.apiKey && { 'Authorization': `Bearer ${this.config.apiKey}` })
@@ -1084,7 +1085,8 @@ export class AIClient {
                 screenshot: imageUrl,
                 objective: textContent,
                 apiBaseUrl: 'https://api.everfern.app',
-                token: this.config.apiKey
+                token: this.config.apiKey,
+                abortSignal: request.abortSignal,
               });
 
               // Yield instruction as delta
@@ -1609,7 +1611,7 @@ export class AIClient {
             ...options,
             stream: true,
             stream_options: { include_usage: true }
-          }) as unknown as Promise<AsyncIterable<any>>
+          }, { signal: req.abortSignal }) as unknown as Promise<AsyncIterable<any>>
         );
 
         let fullContent = '';
@@ -1702,7 +1704,7 @@ export class AIClient {
       } else {
         // Non-streaming mode — retry on JSON parse errors too
         const response = await retryWithBackoff(() =>
-          this.openaiClient!.chat.completions.create(options) as Promise<any>,
+          this.openaiClient!.chat.completions.create(options, { signal: req.abortSignal }) as Promise<any>,
           3, 1000, true // true = retry on JSON parse errors
         );
         const choice = response.choices?.[0];
@@ -1847,7 +1849,7 @@ export class AIClient {
       };
 
       const stream = await retryWithBackoff(() =>
-        this.openaiClient!.chat.completions.create(options) as unknown as Promise<AsyncIterable<any>>
+        this.openaiClient!.chat.completions.create(options, { signal: req.abortSignal }) as unknown as Promise<AsyncIterable<any>>
       );
       let id = `${this.config.provider}-${Date.now()}`;
       const thinkState = { inThinking: false };
@@ -3503,6 +3505,7 @@ export class AIClient {
     apiBaseUrl?: string;
     token?: string;
     onlyVision?: boolean;
+    abortSignal?: AbortSignal;
   }): Promise<{ instruction: string; actions: string[]; screenshot: string }> {
     if (this.config.provider !== 'everfern') {
       throw new Error(`everfernCloudVisionGrounding() only works with provider='everfern', got '${this.config.provider}'`);
@@ -3518,6 +3521,7 @@ export class AIClient {
       // Route to /api/chat/completions which supports DOM context
       const response = await nativeFetch(`${apiBaseUrl}/api/chat/completions`, {
         method: 'POST',
+        signal: params.abortSignal,
         headers: {
           'Content-Type': 'application/json',
           ...(token && { 'Authorization': `Bearer ${token}` })

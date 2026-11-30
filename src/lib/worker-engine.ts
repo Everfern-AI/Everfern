@@ -316,11 +316,16 @@ type RunResult = { live: boolean; text: string; error?: string };
 /** Subscribes `ev` to one conversation's events. The reply text starts from `text` (what already streamed). */
 function listen(api: Acp, conversationId: string, ev: RunEvents, text = "") {
   let full = text;
+  let terminalError: string | undefined;
   const offs: Array<(() => void) | void> = [];
   // Only events tagged with this run. Untagged events could belong to any chat or worker.
   const mine = (d: any) => d?.conversationId === conversationId;
 
-  offs.push(api.onStreamChunk((c) => { if (mine(c) && c.delta) { full += c.delta; ev.onText(full); } }));
+  offs.push(api.onStreamChunk((c) => {
+    if (!mine(c)) return;
+    if (c.done) terminalError ??= endError(c.delta);
+    if (c.delta && !terminalError) { full += c.delta; ev.onText(full); }
+  }));
   offs.push(api.onToolStart((r) => {
     if (!mine(r)) return;
     const args = r.toolArgs ?? {};
@@ -365,6 +370,7 @@ function listen(api: Acp, conversationId: string, ev: RunEvents, text = "") {
     mine,
     offs,
     text: () => full,
+    error: () => terminalError,
     off: () => offs.forEach((off) => typeof off === "function" && off()),
   };
 }
@@ -396,6 +402,7 @@ export async function runWorker(w: Worker, steps: string[], ev: RunEvents, opts:
       messages: [{ role: "user", content: runTask(steps) }],
     });
     if (res?.error) return { live: true, text: l.text(), error: String(res.error) };
+    if (l.error()) return { live: true, text: l.text(), error: l.error() };
     return { live: true, text: l.text() || textOf(res) };
   } catch (e: any) {
     return { live: true, text: l.text(), error: e?.message || String(e) };
@@ -412,7 +419,9 @@ export async function liveRuns(): Promise<LiveRun[]> {
 
 /** The error a run ended with, from its last stream chunk ("[Error: ...]"), if any. */
 export function endError(delta: unknown): string | undefined {
-  const m = /\[Error: ([\s\S]*)\]\s*$/.exec(String(delta ?? ""));
+  const text = String(delta ?? "");
+  if (/(?:^|\n)(?:🛑\s*)?Stopped by user\.\s*$/.test(text.trim())) return "The run stopped before completion.";
+  const m = /\[Error: ([\s\S]*)\]\s*$/.exec(text);
   return m ? m[1] : undefined;
 }
 

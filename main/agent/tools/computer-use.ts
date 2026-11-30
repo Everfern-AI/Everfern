@@ -10,7 +10,7 @@ import * as path from "path";
 import * as crypto from "crypto";
 
 import type { AgentTool, ToolResult as AgentToolResult } from "../runner/types";
-import { AIClient, ChatMessage } from "../../lib/ai-client";
+import { AIClient, ChatMessage, type ChatRequest } from "../../lib/ai-client";
 import { globalAbortManager } from "../runner/abort-manager";
 import DesktopOverlay from "./desktop-overlay";
 import { checkToolPermission, grantHandoff } from "./permission-checker";
@@ -219,7 +219,12 @@ const COMPUTER_USE_TOOL_SPEC = {
 
 // ── Simple Computer Use Prompts (styled after qwen.py) ─────────────────────────
 
-export const DEFAULT_COMPUTER_USE_SYSTEM_PROMPT = `You are a computer-use agent controlling a Windows desktop through screenshots.
+const desktopName = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+const launchHint = process.platform === "darwin"
+  ? 'To open an app, press Command+Space, type its name in Spotlight, and press Enter. Apple Music is named Music.'
+  : 'To open an app not visible on screen, press the system launcher key (key "win"), type the app name, and press Enter.';
+
+export const DEFAULT_COMPUTER_USE_SYSTEM_PROMPT = `You are a computer-use agent controlling a ${desktopName} desktop through screenshots.
 Each turn you receive the current screenshot. Use the computer_use tool to perform the next action.
 
 Coordinates are NORMALIZED 0-1000 on both axes relative to the screenshot:
@@ -239,13 +244,14 @@ Actions:
 Rules:
 - One action per turn. If the previous action seems to have had no effect, try a different approach instead of repeating it.
 - Never claim done without visible proof on screen.
-- To open an app not visible on screen, press the Windows key (key "win"), type the app name, and press Enter.`;
+- ${launchHint}`;
 
 export const GEMINI_SYSTEM_PROMPT = DEFAULT_COMPUTER_USE_SYSTEM_PROMPT;
 export const GPT5_SYSTEM_PROMPT = DEFAULT_COMPUTER_USE_SYSTEM_PROMPT;
 export const CLAUDE_COMPUTER_USE_PROMPT = DEFAULT_COMPUTER_USE_SYSTEM_PROMPT;
 
-export const SYSTEM_PROMPT = `You are a computer-use agent controlling a Windows desktop through screenshots.
+export const SYSTEM_PROMPT = `You are a computer-use agent controlling a ${desktopName} desktop through screenshots.
+${launchHint}
 Each turn you receive the current screenshot. Reply with EXACTLY ONE JSON object and nothing else
 (no markdown fences, no commentary).
 
@@ -507,7 +513,7 @@ const COMPUTER_USE_ACTION_TOOL = {
 };
 
 const COMPUTER_USE_OUTPUT_INSTRUCTIONS = [
-  "You are controlling the user's real Windows desktop, not a Linux VM or sandbox.",
+  `You are controlling the user's local ${desktopName} desktop.`,
   "Respond by calling the computer_use tool for the next single GUI action.",
   "Do not describe the action in prose when a GUI action is needed.",
   "For mouse actions, include exact coordinate [x, y] from the screenshot.",
@@ -1387,8 +1393,10 @@ class ComputerUseTool {
            throw new Error("No displays found via desktopCapturer");
         }
 
+        if (source.captureError) throw new Error(source.captureError);
         rawBuffer = source.thumbnail.toPNG();
       }
+      if (rawBuffer.length < 24) throw new Error("The display returned an empty screenshot.");
 
       // Async write to disk for history/logs (non-blocking)
       fs.writeFile(imgPath, rawBuffer, (err) => {
@@ -1396,13 +1404,14 @@ class ComputerUseTool {
       });
     } catch (err) {
       console.error("[ComputerUse] Screenshot failed:", err);
-      return { ...payload, status: "error", detail: "Screenshot failed." };
+      return { ...payload, status: "error", detail: err instanceof Error ? err.message : "Screen capture failed." };
     }
 
     // 2. Get physical dimensions from PNG header
     const { width: rawW, height: rawH } = native
       ? { width: native.physicalWidth, height: native.physicalHeight }
       : this.pngDimensions(rawBuffer);
+    if (process.platform === "darwin") scaleFactor = rawW / logicalW;
 
     // 3. Downscale (the Tauri shell already did)
     const downscaleRatio = rawW > IMAGE_MAX_WIDTH ? IMAGE_MAX_WIDTH / rawW : 1.0;
@@ -1598,13 +1607,46 @@ class ComputerUseTool {
 // ── ComputerUseAgent ──────────────────────────────────────────────────────────
 // Mirrors Python's ComputerUseAgent.run() very closely.
 
-class ComputerUseAgent {
+class ComputerUseWaitError extends Error {}
+
+export class ComputerUseAgent {
   private messages: ChatMessage[] = [];
   private baseCount: number;
   public finalAnswer: string | null = null;
   public terminated: string | null = null;
   private lastScreenshot?: string;
   private aborted = false;
+  private readonly cancellation = new AbortController();
+
+  private async waitFor<T>(operation: (signal: AbortSignal) => Promise<T>, timeout: number, message: string): Promise<T> {
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([this.cancellation.signal, globalAbortManager.abortController.signal, deadline.signal]);
+    signal.throwIfAborted();
+    const timer = setTimeout(() => deadline.abort(new ComputerUseWaitError(message)), timeout);
+    let onAbort: () => void = () => {};
+    try {
+      const stopped = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      return await Promise.race([stopped, Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return operation(signal);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private chat(request: ChatRequest) {
+    const timeout = this.client.provider === "ollama" ? 120_000 : 35_000;
+    return this.waitFor(
+      abortSignal => this.client.chat({ ...request, abortSignal }),
+      timeout,
+      "The vision model did not respond in time. Check the connection or try a different vision model.",
+    );
+  }
 
   // Game state for tars-test parity
   private heldKeys = new Set<string>();
@@ -1634,7 +1676,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
       const response = await this.ask(this.model, [
         {
           role: "system",
-          content: "You are a professional Windows desktop automation planner."
+          content: `Plan actions for a ${desktopName} desktop. ${launchHint}`
         },
         {
           role: "user",
@@ -1732,17 +1774,21 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
   public abort(): void {
     this.aborted = true;
     this.terminated = "aborted";
+    this.cancellation.abort();
     this.tool.overlay?.hide();
   }
 
   private async getScreenshotBase64(): Promise<string> {
-    const obs = await this.tool.captureObservation();
+    const obs = await this.waitFor(() => this.tool.captureObservation(), 25_000, "Screen capture timed out.");
+    if (obs.status === "error" || !obs.screenshot) {
+      throw new ComputerUseWaitError(obs.detail || "Could not capture the display.");
+    }
     this.lastScreenshot = obs.screenshot;
     return obs.screenshot;
   }
 
   private async ask(model: string, messages: any[], maxTokens = 8192): Promise<string> {
-    const response = await this.client.chat({
+    const response = await this.chat({
       model,
       messages,
       temperature: 0.1,
@@ -1874,7 +1920,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
 
         let chatResponse;
         try {
-          chatResponse = await this.client.chat({
+          chatResponse = await this.chat({
             messages: this.messages,
             model: this.model,
             temperature: currentEffort === "high" && isAnthropic ? 1.0 : 0.1,
@@ -1889,6 +1935,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
             taskMetrics.totalReasoningTokens += chatResponse.usage.reasoningTokens || 0;
           }
         } catch (err: any) {
+          if (err instanceof ComputerUseWaitError || this.aborted || globalAbortManager.streamAborted) throw err;
           console.error(`[${agentName} Agent] API error:`, err);
           if (this.fallbackClient && this.fallbackClient !== this.client) {
             console.log(`[${agentName} Agent] Primary VLM client failed with connection error, falling back to runner client...`);
@@ -2283,7 +2330,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
         step++;
 
         console.log(`\n[${agentName} Agent] Step ${step}/${this.maxTurns}`);
-        onUpdate?.(`Turn ${step}/${this.maxTurns}...`);
+        onUpdate?.(`Capturing the screen · turn ${step}`);
 
         const img = await this.getScreenshotBase64();
         onProgress?.({
@@ -2316,6 +2363,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
         const currentEffort: "low" | "medium" | "high" = isHardStep ? "high" : "medium";
 
         console.log(`[ComputerUse] Querying ${agentName} model (${modelName}) effort=${currentEffort}...`);
+        onUpdate?.(`Waiting for the vision model · turn ${step}`);
         let rawResponse = "";
         let chatResponse: any = null;
 
@@ -2323,7 +2371,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
         let lastErr: string | null = null;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            chatResponse = await this.client.chat({
+            chatResponse = await this.chat({
               messages,
               model: modelName,
               temperature: 0,
@@ -2340,6 +2388,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
             lastErr = null;
             break;
           } catch (err: any) {
+            if (err instanceof ComputerUseWaitError || this.aborted || globalAbortManager.streamAborted) throw err;
             lastErr = err.message || String(err);
             console.error(`[ComputerUse] API error (attempt ${attempt + 1}/3):`, lastErr);
             if (attempt < 2) {
@@ -2359,9 +2408,9 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
             this.fallbackClient = undefined;
             continue;
           }
-          feedback = `API error: ${lastErr}`;
-          await sleep(2);
-          continue;
+          this.terminated = "error";
+          this.finalAnswer = `Unable to reach VLM provider. Please verify the endpoint and credentials. Error: ${lastErr}`;
+          break;
         }
 
         console.log(`\n[RAW OUTPUT]\n${rawResponse}\n`);
@@ -2531,7 +2580,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
             ? "\n\nYour previous response did not contain an executable action. This time output ONLY a computer_use tool call or a compact action JSON with coordinates."
             : "";
 
-          response = await this.client.chat({
+          response = await this.chat({
             messages: [
               { role: "system", content: SYSTEM_PROMPT },
               {
@@ -2549,6 +2598,7 @@ Return ONLY a numbered list of steps (e.g., "1. Action description"), one per li
           });
           consecutiveErrors = 0;
         } catch (err: any) {
+          if (err instanceof ComputerUseWaitError || this.aborted || globalAbortManager.streamAborted) throw err;
           console.error("[Dumb-Agent] API error:", err);
           if (this.fallbackClient && this.fallbackClient !== this.client) {
             console.log("[Dumb-Agent] Primary VLM client failed with connection error, falling back to runner client...");
@@ -3369,6 +3419,13 @@ function createToolWithClient(
 
       // Handle regular task-based execution
       const task  = (args.task as string) || "Perform a visual audit of the current desktop.";
+      if (process.platform === "darwin") {
+        const { systemPreferences } = require("electron");
+        if (systemPreferences?.isTrustedAccessibilityClient?.(false) === false) {
+          return { success: false, output: "Allow EverFern under System Settings → Privacy & Security → Accessibility, then reopen EverFern." };
+        }
+        if (!getRobot()) return { success: false, output: "Mouse and keyboard control could not load on this Mac." };
+      }
       
       // Ensure overlay is shown and status updated
       if (tool.overlay) {
@@ -3399,6 +3456,11 @@ function createToolWithClient(
           base64Image: b64,
           data: { task, finalAnswer, screenshot: b64, metrics }
         };
+      } catch (error) {
+        const output = agent.terminated === "aborted" || globalAbortManager.streamAborted
+          ? "Computer use stopped."
+          : error instanceof Error ? error.message : String(error);
+        return { success: false, output, error: output };
       } finally {
         console.log("[ComputerUse] Task finished, cleaning up activeAgent and overlay");
         if (activeAgent === agent) activeAgent = null;

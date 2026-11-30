@@ -114,44 +114,6 @@ function tidyReply(t: string): string {
     .trim();
 }
 
-/** Playful loading words in the style of Claude Code's spinner, shown while the worker plans or thinks. */
-const LOADING_WORDS = [
-  "Accomplishing", "Actualizing", "Baking", "Booping", "Brewing", "Calculating", "Cerebrating", "Channelling",
-  "Churning", "Coalescing", "Cogitating", "Combobulating", "Concocting", "Conjuring", "Considering", "Contemplating",
-  "Cooking", "Crafting", "Crunching", "Deciphering", "Deliberating", "Discombobulating", "Divining", "Elucidating",
-  "Enchanting", "Envisioning", "Finagling", "Flibbertigibbeting", "Forging", "Frolicking", "Germinating", "Hatching",
-  "Herding", "Honking", "Hustling", "Ideating", "Imagining", "Incubating", "Inferring", "Jiving", "Manifesting",
-  "Marinating", "Meandering", "Moseying", "Mulling", "Mustering", "Musing", "Noodling", "Percolating", "Perusing",
-  "Philosophising", "Pondering", "Pontificating", "Puttering", "Puzzling", "Reticulating", "Ruminating", "Schlepping",
-  "Shimmying", "Simmering", "Smooshing", "Spelunking", "Stewing", "Synthesizing", "Tinkering", "Transmuting",
-  "Unfurling", "Unravelling", "Vibing", "Whirring", "Wibbling", "Wizarding", "Wrangling",
-];
-const pickWord = (not?: string) => {
-  let w = not;
-  while (w === not) w = LOADING_WORDS[Math.floor(Math.random() * LOADING_WORDS.length)];
-  return w as string;
-};
-
-function LoadingWord() {
-  const [word, setWord] = useState(() => pickWord());
-  useEffect(() => {
-    const t = setInterval(() => setWord((w) => pickWord(w)), 2600);
-    return () => clearInterval(t);
-  }, []);
-  return (
-    <span className="wk-shimmer wk-loading-word">
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span key={word} initial={{ opacity: 0, y: 4, filter: "blur(3px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -4, filter: "blur(3px)" }} transition={{ duration: 0.22, ease: EASE }}>
-          {word}…
-        </motion.span>
-      </AnimatePresence>
-    </span>
-  );
-}
-
-/** Generic statuses become loading words; specific ones ("Starting: Search Gmail") stay as written. */
-const GENERIC_STATUS = /^(planning the job|thinking it through|thinking|working|reasoning carefully)\.*$/i;
-
 function ReplyText({ text }: { text: string }) {
   return <ReplyMarkdown text={text} />;
 }
@@ -328,6 +290,7 @@ export default function WorkersPage() {
   };
 
   const openWorker = (w: Worker) => {
+    if (mode === "desktop" && w.id === activeId) return;
     if (draft) setDraft(null);
     if (w.id !== activeId) setPromptText("");
     setCreationStage("idle");
@@ -504,7 +467,9 @@ My answer: ${text}`, text);
   }, []);
 
   /** Run the worker's workflow, or `only` these steps (a one-off job from the chat). */
-  const run = async (target?: Worker, only?: string[], opts: { auto?: boolean; from?: { steps: string[]; done: number } } = {}) => {
+  const pendingRuns = useRef(new Map<string, Promise<void>>());
+  const queuedResumes = useRef(new Set<string>());
+  const runOnce = async (target?: Worker, only?: string[], opts: { auto?: boolean; from?: { steps: string[]; done: number } } = {}) => {
     const picked = target ?? active;
     // "running" with no run behind it (left from a crash) does not block a new run.
     if (!picked || (picked.status === "running" && activeRunOf(picked.id))) return;
@@ -544,9 +509,9 @@ My answer: ${text}`, text);
     if (w.machine === 'cloud') {
       try {
         const assigned = await ensureCloudVm({ preferId: w.cloudVmId, workerId: w.id, name: w.name });
-        stage(firstApp ? `Opening ${APPS[firstApp]?.name ?? firstApp}` : "Opening your apps");
         const current = workersRef.current.find(worker => worker.id === w.id);
         if (current && current.status !== 'running') return;
+        stage(firstApp ? `Opening ${APPS[firstApp]?.name ?? firstApp}` : "Opening your apps");
         if (!('vm' in assigned)) throw new Error('error' in assigned ? assigned.error : 'Your cloud plan needs attention before this worker can run.');
         executionWorker = { ...w, cloudVmId: assigned.vm.id };
         update({ ...executionWorker, status: 'running' });
@@ -560,7 +525,8 @@ My answer: ${text}`, text);
         if (registered.some(result => result !== true)) throw new Error('Could not register the worker’s cloud apps.');
         stage(opening);
       } catch (error) {
-        update({ ...executionWorker, status: 'paused' });
+        if (workersRef.current.find(worker => worker.id === w.id)?.pausedBy === 'you') return;
+        update({ ...executionWorker, status: 'paused', resume: from ?? { steps, done: 0 } });
         setChatHidden(false);
         setChats(chats => ({ ...chats, [w.id]: (chats[w.id] || []).filter(message => message.kind !== 'thinking') }));
         push(w.id, { kind: 'ai', text: error instanceof Error ? error.message : 'Could not prepare the cloud apps.' });
@@ -574,6 +540,17 @@ My answer: ${text}`, text);
     // The run's id is kept, so a page reload can pick it back up (the agent keeps going in main).
     const res = await runWorker(executionWorker, steps, t.ev, { auto: opts.auto, onStart: (conversationId) => saveRun({ ...rec, conversationId }) });
     t.finish(res);
+  };
+  const trackPendingRun = (id: string, work: Promise<void>) => {
+    const pending = work.finally(() => {
+      if (pendingRuns.current.get(id) === pending) pendingRuns.current.delete(id);
+    });
+    pendingRuns.current.set(id, pending);
+    return pending;
+  };
+  const run = (target = active, only?: string[], opts?: Parameters<typeof runOnce>[2]) => {
+    if (!target || pendingRuns.current.has(target.id)) return;
+    return trackPendingRun(target.id, runOnce(target, only, opts));
   };
 
   /** What a run's events do on screen, and how it ends. Shared by a new run and by a run picked
@@ -641,7 +618,7 @@ My answer: ${text}`, text);
           const list = (c[w.id] ?? []).filter((x) => x.kind !== "thinking");
           const nextIndex = Math.min(base + steps.length - 1, base + list.filter(item => item.kind === "tool").length);
           setCompletedStepIndex(nextIndex);
-          return { ...c, [w.id]: [...list, { kind: "tool", text: label }, { kind: "thinking", text: "Working" }] };
+          return { ...c, [w.id]: [...list, { kind: "tool", text: label }, { kind: "thinking", text: label }] };
         });
       },
     };
@@ -660,7 +637,7 @@ My answer: ${text}`, text);
         if (soFar) upsert(w.id, { kind: "ai", key: `${k}-a`, text: soFar });
         else if (said) setChats((c) => ({ ...c, [w.id]: (c[w.id] ?? []).filter((x) => !(x.kind === "ai" && x.key === `${k}-a`)) }));
         const at = latest.resume;
-        const summary = at
+        const summary = at && at.done > 0
           ? `Paused by you after ${at.done} of ${at.steps.length} steps. Already done: ${at.steps.slice(0, at.done).map((st) => parseStepParts(st).title).join("; ")}.`
           : "Paused by you before it finished.";
         update(withRun(latest, { at: new Date().toISOString(), task, summary, ok: false, auto: rec.auto }));
@@ -672,7 +649,10 @@ My answer: ${text}`, text);
         summary: res.error ? `Failed: ${res.error}` : (clean(res.text) || "Finished without a report."),
       }));
       setChats((c) => ({ ...c, [w.id]: (c[w.id] ?? []).filter((x) => x.kind !== "thinking") }));
-      if (res.error) upsert(w.id, { kind: "ai", key: `${k}-a`, text: `I hit a problem: ${res.error}` });
+      if (res.error) {
+        upsert(w.id, { kind: "ai", key: `${k}-a`, text: `I hit a problem: ${res.error}` });
+        setChatHidden(false);
+      }
       else {
         setCompletedStepIndex(base + steps.length);
         // The agent may finish without ticking its last step; a finished run has done them all.
@@ -728,7 +708,7 @@ My answer: ${text}`, text);
     }
     if (!r.done) push(w.id, { kind: "thinking", text: "Working" });
     const t = track(w, rec);
-    t.finish(await attachRun(w, r, t.ev));
+    await trackPendingRun(w.id, attachRun(w, r, t.ev).then(t.finish));
   };
   // After a reload: runs the agent is still doing (or finished meanwhile) come back on screen.
   const bootView = useRef<SavedView | null | undefined>(undefined);
@@ -789,19 +769,44 @@ My answer: ${text}`, text);
       return;
     }
     const p = progressOf(w);
-    const resumeAt = p && p.done > 0 && p.done < p.steps.length ? { steps: p.steps, done: p.done } : undefined;
+    const resumeAt = p && p.done < p.steps.length ? { steps: p.steps, done: Math.max(0, p.done) } : undefined;
     update({ ...w, status: "paused", resume: resumeAt, pausedBy: "you" });
     void stopWorker(w.id);
     setAi(null);
-    push(w.id, { kind: "ai", text: resumeAt
+    setChatHidden(false);
+    push(w.id, { kind: "ai", text: resumeAt && resumeAt.done > 0
       ? `Paused after step ${resumeAt.done} of ${resumeAt.steps.length}. Continue picks up at "${parseStepParts(resumeAt.steps[resumeAt.done]).title}".`
       : "Paused. Continue starts the job again from the first step." });
   };
   /** Continue a paused worker from the first step it had not finished. */
-  const resume = (w: Worker) => {
-    const p = w.resume ?? (runPlan?.workerId === w.id ? { steps: runPlan.steps, done: runPlan.done } : undefined);
-    if (!p || p.done <= 0 || p.done >= p.steps.length) return run(w);
-    return run(w, p.steps.slice(p.done), { from: { steps: p.steps, done: p.done } });
+  const resume = async (w: Worker) => {
+    if (queuedResumes.current.has(w.id)) return;
+    queuedResumes.current.add(w.id);
+    try {
+      const pending = pendingRuns.current.get(w.id);
+      if (pending) {
+        push(w.id, { kind: "thinking", text: "Finishing the pause before continuing" });
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const settled = await Promise.race([
+            pending.then(() => true, () => true),
+            new Promise<false>(resolve => { timeout = setTimeout(() => resolve(false), 20_000); }),
+          ]);
+          if (!settled) {
+            push(w.id, { kind: "ai", text: "The previous run is still stopping. Try Continue again in a moment." });
+            return;
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      const current = workersRef.current.find(worker => worker.id === w.id) ?? w;
+      const p = current.resume ?? w.resume ?? (runPlan?.workerId === w.id ? { steps: runPlan.steps, done: runPlan.done } : undefined);
+      if (!p || p.done >= p.steps.length) return run(current);
+      return run(current, p.steps.slice(p.done), { from: p });
+    } finally {
+      queuedResumes.current.delete(w.id);
+    }
   };
   const schedule = async (label: string, patch: Partial<Worker> = {}) => {
     if (!active) return;
@@ -826,7 +831,7 @@ My answer: ${text}`, text);
   const pauseNote = (w: Worker | null) => {
     if (!w || w.status !== "paused") return undefined;
     const at = w.resume;
-    const where = at
+    const where = at && at.done > 0
       ? ` after step ${at.done} of ${at.steps.length}. Continue picks up at "${parseStepParts(at.steps[at.done]).title}".`
       : " before it finished a step. Continue starts it again from the first step.";
     if (w.pausedBy === "closed") return `EverFern closed while this task was running, so it stopped${where}`;
@@ -2000,7 +2005,7 @@ function Chat({ msgs, running, pauseNote, workflow, canHide, withPlan, onHide, o
     const t = m.kind === "ai" ? m.text : m.kind === "report" ? m.result.summary : "";
     return /^\s*\|(?:[^|\n]*\|){4,}\s*$/m.test(t);
   }), [msgs]);
-  const status = reasoning ? "Reasoning carefully..." : thinking?.text ? `${thinking.text.replace(/\.+$/, "")}...` : running ? "Working..." : "";
+  const status = thinking?.text ? `${thinking.text.replace(/\.+$/, "")}…` : reasoning ? "Waiting for the model…" : running ? "Working…" : "";
 
   const row = (m: Msg, i: number) => (
     // Tool steps are kept for the model's context but not shown; the plan panel already tracks progress.
@@ -2102,7 +2107,7 @@ function Chat({ msgs, running, pauseNote, workflow, canHide, withPlan, onHide, o
           </AnimatePresence>
           {busy && (liveReason
             ? <Reasoning text={liveReason.text} live />
-            : <div className="wk-activity" role="status" aria-live="polite"><DotSpinner size={22} />{GENERIC_STATUS.test(status) ? <LoadingWord /> : <span className="wk-shimmer">{status}</span>}</div>)}
+            : <div className="wk-activity" role="status" aria-live="polite"><DotSpinner size={22} /><span className="wk-shimmer">{status}</span></div>)}
         </div>
       </div>
       <AnimatePresence>
@@ -2142,17 +2147,9 @@ function DotSpinner({ size = 16 }: { size?: number }) {
   );
 }
 
-const REASON_PHRASES = ["Thinking it through...", "Weighing the options...", "Checking the details...", "Forming a clear response..."];
-
-/** The model's reasoning: streams in under a rotating header while it thinks, then folds into a "Reasoned" line you can open. */
+/** Model reasoning folds into an expandable line once the response finishes. */
 function Reasoning({ text, live }: { text: string; live: boolean }) {
   const [open, setOpen] = useState(false);
-  const [phrase, setPhrase] = useState(0);
-  useEffect(() => {
-    if (!live) return;
-    const t = setInterval(() => setPhrase((n) => Math.min(n + 1, REASON_PHRASES.length - 1)), 3500);
-    return () => clearInterval(t);
-  }, [live]);
   // The label shimmers only while new thoughts are streaming in; once they stop it rests.
   const [thinking, setThinking] = useState(live);
   useEffect(() => {
@@ -2167,11 +2164,7 @@ function Reasoning({ text, live }: { text: string; live: boolean }) {
       <div className="wk-reason is-live" role="status" aria-live="polite">
         <div className="wk-reason-head">
           <DotSpinner size={18} />
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span key={phrase} className={thinking ? "wk-shimmer" : "wk-reason-label"} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.25 }}>
-              {REASON_PHRASES[phrase]}
-            </motion.span>
-          </AnimatePresence>
+          <span className={thinking ? "wk-shimmer" : "wk-reason-label"}>Waiting for the model…</span>
         </div>
         {body && <div className="wk-reason-body"><div className="wk-reason-stream">{body}</div></div>}
       </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import {render,waitFor,cleanup} from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('next/image', () => ({ default: ({ priority, ...props }: any) => <img {...props} /> }));
@@ -26,3 +26,18 @@ afterEach(()=>{cleanup();delete (window as any).electronAPI});
 // The main process claims a due run (advances and saves its schedule) and hands it to the page.
 it('runs a worker the main process hands over, on its selected machine',async()=>{render(<WorkersPage/>);const claimed={...worker,schedule:{...worker.schedule,nextRun:new Date(Date.now()+3600000).toISOString()}};await waitFor(()=>expect(document.querySelector('.wk-wcard-name')).toBeTruthy());await handleDueWorker(claimed);await waitFor(()=>expect(runWorker).toHaveBeenCalledOnce(),{timeout:5000});const scheduled=vi.mocked(runWorker).mock.calls[0][0];expect(scheduled.id).toBe('scheduled-worker');expect(scheduled.machine).toBe('local');expect(scheduled.schedule!.nextRun).toBe(claimed.schedule.nextRun)});
 it('leaves paused workers scheduled without executing them',async()=>{worker.status='paused';const {container}=render(<WorkersPage/>);await waitFor(()=>expect(container.querySelector('.wk-wcard-name')).toBeTruthy());expect(runWorker).not.toHaveBeenCalled();expect(save).not.toHaveBeenCalled()});
+
+it('queues Continue until the paused stream settles and retries the original steps', async () => {
+  let finish!: (result: Awaited<ReturnType<typeof runWorker>>) => void;
+  vi.mocked(runWorker).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<WorkersPage />);
+  await screen.findByText('Scheduled worker', { selector: '.wk-wcard-name' });
+  act(() => { void handleDueWorker(worker); });
+  await waitFor(() => expect(runWorker).toHaveBeenCalledTimes(1));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause worker', exact: true }));
+  fireEvent.click(await screen.findByLabelText('Continue', { exact: true }));
+  expect(runWorker).toHaveBeenCalledTimes(1);
+  await act(async () => { finish({ live: true, text: '', error: 'The run stopped before completion.' }); });
+  await waitFor(() => expect(runWorker).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(runWorker).mock.calls[1][1]).toEqual(vi.mocked(runWorker).mock.calls[0][1]);
+});

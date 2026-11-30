@@ -161,6 +161,28 @@
   font-family: "Satoshi", -apple-system, BlinkMacSystemFont, sans-serif;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
+
+.wk.is-desktop .ef-screen {
+  --wk-taskbar-clearance: 0px;
+  --wk-plan-width: clamp(215px, 32%, 360px);
+}
+.wk.is-desktop .ef-screen:has(> .wk-tasks) { --wk-taskbar-clearance: 82px; }
+.wk.is-desktop .wk-desk { top: var(--wk-taskbar-clearance); }
+.wk.is-desktop .wk-lp {
+  top: max(16px, var(--wk-taskbar-clearance));
+  width: var(--wk-plan-width);
+  max-height: calc(100% - max(16px, var(--wk-taskbar-clearance)) - 16px);
+}
+@media (min-width: 851px) {
+  .wk.is-desktop .ef-screen:has(> .wk-lp) .wk-desk {
+    right: calc(var(--wk-plan-width) + 28px);
+    --wk-app-window-width: 86%;
+  }
+  .wk.is-desktop .ef-screen:has(> .wk-pl-dock) .wk-desk {
+    right: 175px;
+    --wk-app-window-width: 72%;
+  }
+}
 .wk .wk-lp-card { --lg-tint: rgba(12, 20, 24, 0.2); --lg-blur: 12px; border-radius: 26px; }
 .wk .wk-lp-sched {
   width: 100%;
@@ -319,13 +341,40 @@
   .wk .ef-screen:has(> .wk-lp) .wk-chat.has-plan,
   .wk.is-desktop .ef-screen:has(> .wk-lp) .wk-chat.has-plan,
   .wk.is-desktop .ef-screen:has(> .wk-lp) .wk-chat.has-wide.has-plan {
-    left: calc((100% - 392px) / 2);
-    width: min(642px, calc(100% - 392px - 40px));
+    left: calc((100% - var(--wk-plan-width, 360px) - 32px) / 2);
+    width: min(642px, calc(100% - var(--wk-plan-width, 360px) - 72px));
   }
 }
 
 @media (max-width: 850px) {
   .wk .wk-lp { position: relative; right: auto; top: auto; width: min(100% - 32px, 440px); margin: 84px auto 12px; max-height: 340px; }
+  .wk.is-desktop .wk-lp {
+    position: absolute;
+    top: max(12px, var(--wk-taskbar-clearance));
+    right: 12px;
+    width: calc(100% - 24px);
+    max-height: min(33%, 245px);
+    margin: 0;
+  }
+  .wk.is-desktop .ef-screen:has(> .wk-lp) :is(.wk-desk, .wk-chat.has-plan) {
+    top: calc(max(12px, var(--wk-taskbar-clearance)) + min(33%, 245px) + 12px);
+  }
+  .wk.is-desktop .wk-desk {
+    bottom: 136px;
+    --wk-app-window-width: 88%;
+    --wk-app-window-height: 94%;
+  }
+  .wk.is-desktop .wk-lp-menu { overflow-y: auto; }
+  .wk.is-desktop .wk-pl-dock {
+    display: block;
+    top: max(12px, var(--wk-taskbar-clearance));
+    transform: none;
+    padding: 0;
+  }
+  .wk.is-desktop .wk-pl-dock .wk-pl-mini { display: none; }
+  .wk.is-desktop .ef-screen:has(> .wk-pl-dock) .wk-desk {
+    top: calc(max(12px, var(--wk-taskbar-clearance)) + 44px);
+  }
 }
 
 /* ── Liquid Glass on the chrome the Warmwind references put it on, and nowhere else ──

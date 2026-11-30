@@ -48,6 +48,10 @@ it('keeps the reference navigation, dock and marketplace connected to real actio
   mkdirSync('scratch', { recursive: true });
   writeFileSync('scratch/reference-source-expanded.html', container.innerHTML);
   fireEvent.click(screen.getByRole('button', { name: 'Chrome (closed)' }));
+  const workerInSidebar = container.querySelector('.wk-sidebar-worker.is-active');
+  expect(workerInSidebar).toBeTruthy();
+  fireEvent.click(workerInSidebar!);
+  expect(screen.getByRole('button', { name: 'Chrome (in front)' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Hide chat' }));
   expect(screen.getByLabelText('Expand conversation')).toBeVisible();
   expect(screen.getByLabelText('Expand conversation').textContent).toContain('Two plans, one space');

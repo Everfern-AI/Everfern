@@ -727,10 +727,11 @@ const desktopCapturer = {
       if (!size.width || !size.height) { resolve({ ...source, thumbnail: makeImage() }); return; }
       require('child_process').execFile(process.env.EF_NATIVE_EXE, ['--ef-capture', String(i)],
         { encoding: 'buffer', windowsHide: true, maxBuffer: 512 * 1024 * 1024, timeout: 20000 },
-        (err, stdout) => {
+        (err, stdout, stderr) => {
           if (err) log('screen capture failed', err.message);
           const phys = d.physical || { width: d.bounds.width, height: d.bounds.height };
-          resolve({ ...source, thumbnail: err ? makeImage() : makeImage(stdout, { width: phys.width, height: phys.height }) });
+          const captureError = err ? (stderr?.toString().trim() || 'Screen capture failed or timed out.') : undefined;
+          resolve({ ...source, captureError, thumbnail: err ? makeImage() : makeImage(stdout, { width: phys.width, height: phys.height }) });
         });
     })));
   },

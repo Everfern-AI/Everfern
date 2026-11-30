@@ -2,9 +2,112 @@
 //!
 //! Runs as a short-lived CLI mode of the main exe (`--ef-displays`, `--ef-capture <n>`)
 //! so the Node sidecar can call it synchronously without a WebView round trip.
-//! GDI BitBlt per monitor; the PNG goes to stdout.
+//! Captures a monitor as PNG and sends the image to stdout.
 
 use serde_json::{json, Value};
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::process::Command;
+
+    #[repr(C)]
+    struct Bounds {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+        fn CGDisplayBounds(display: u32) -> Bounds;
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGEventCreate(source: *const std::ffi::c_void) -> *const std::ffi::c_void;
+        fn CGEventGetLocation(event: *const std::ffi::c_void) -> Point;
+    }
+
+    #[repr(C)]
+    struct Point {
+        x: f64,
+        y: f64,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(value: *const std::ffi::c_void);
+    }
+
+    fn cursor() -> Point {
+        let event = unsafe { CGEventCreate(std::ptr::null()) };
+        if event.is_null() {
+            return Point { x: 0.0, y: 0.0 };
+        }
+        let cursor = unsafe { CGEventGetLocation(event) };
+        unsafe { CFRelease(event) };
+        cursor
+    }
+
+    fn monitors() -> Result<Vec<u32>, String> {
+        let mut count = 0;
+        if unsafe { CGGetActiveDisplayList(0, std::ptr::null_mut(), &mut count) } != 0 {
+            return Err("Could not read the macOS display layout.".into());
+        }
+        let mut displays = vec![0; count as usize];
+        if count == 0
+            || unsafe { CGGetActiveDisplayList(count, displays.as_mut_ptr(), &mut count) } != 0
+        {
+            return Err("No active macOS displays found.".into());
+        }
+        displays.truncate(count as usize);
+        Ok(displays)
+    }
+
+    pub(super) fn displays() -> Value {
+        let displays: Vec<_> = monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let bounds = unsafe { CGDisplayBounds(id) };
+                let rect = json!({ "x": bounds.x, "y": bounds.y, "width": bounds.width, "height": bounds.height });
+                let size = json!({ "width": bounds.width, "height": bounds.height });
+                json!({ "id": id, "primary": index == 0, "bounds": rect, "workArea": rect,
+                    "size": size, "workAreaSize": size, "physical": rect, "scaleFactor": 1,
+                    "rotation": 0, "touchSupport": "unknown" })
+            })
+            .collect();
+        let cursor = cursor();
+        json!({ "displays": displays, "cursor": { "x": cursor.x, "y": cursor.y } })
+    }
+
+    pub(super) fn capture_png(index: usize) -> Result<Vec<u8>, String> {
+        if !unsafe { CGPreflightScreenCaptureAccess() } {
+            return Err("Allow EverFern under System Settings → Privacy & Security → Screen & System Audio Recording, then reopen EverFern.".into());
+        }
+        let displays = monitors()?;
+        let display = displays
+            .get(index)
+            .ok_or("The selected display is unavailable.")?;
+        let bounds = unsafe { CGDisplayBounds(*display) };
+        let rect = format!(
+            "{},{},{},{}",
+            bounds.x, bounds.y, bounds.width, bounds.height
+        );
+        let file = tempfile::NamedTempFile::new().map_err(|err| err.to_string())?;
+        let status = Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-t", "png", "-R", &rect])
+            .arg(file.path())
+            .status()
+            .map_err(|err| format!("Could not start macOS screen capture: {err}"))?;
+        let png = std::fs::read(file.path()).map_err(|err| err.to_string())?;
+        if !status.success() || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("macOS did not return a screenshot for the selected display.".into());
+        }
+        Ok(png)
+    }
+}
 
 #[cfg(windows)]
 pub(crate) mod win {
@@ -152,7 +255,9 @@ pub fn displays() -> Value {
             .collect();
         json!({ "displays": list, "cursor": { "x": cx, "y": cy } })
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return mac::displays();
+    #[cfg(not(any(windows, target_os = "macos")))]
     json!({ "displays": [], "cursor": { "x": 0, "y": 0 } })
 }
 
@@ -169,10 +274,12 @@ pub fn capture_png(index: usize) -> Result<Vec<u8>, String> {
         let rgb = bgra_to_rgb(&win::grab(m.rect.left, m.rect.top, w, h)?);
         encode_png(&rgb, w as u32, h as u32, png::Compression::Fast)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return mac::capture_png(index);
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = index;
-        Err("screen capture is only implemented on Windows".into())
+        Err("screen capture is unavailable on this platform".into())
     }
 }
 
