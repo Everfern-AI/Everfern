@@ -23,6 +23,10 @@ export function getLatestUserTextFromState(state: Pick<GraphStateType, 'messages
     const msg = messages[i] as any;
     const role = msg.role || msg.type || msg._getType?.();
     if (role === 'user' || role === 'human') {
+      if (Array.isArray(msg.content)) {
+        return msg.content.map((part: any) => typeof part === 'string' ? part : part?.type === 'text' ? part.text : '')
+          .filter(Boolean).join('\n');
+      }
       return stringifyForRouting(msg.content);
     }
   }

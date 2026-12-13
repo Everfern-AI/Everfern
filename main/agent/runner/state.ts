@@ -3,7 +3,7 @@ import type { MissionTimeline, MissionStep } from './mission-tracker';
 import type { ThinkingDuration } from './duration-tracker';
 
 // Type definitions to fix imports
-export type IntentType = 'unknown' | 'coding' | 'research' | 'task' | 'question' | 'conversation' | 'build' | 'fix' | 'analyze' | 'automate' | 'background_task' | 'operator';
+export type IntentType = 'unknown' | 'coding' | 'research' | 'task' | 'simple' | 'question' | 'conversation' | 'build' | 'fix' | 'analyze' | 'automate' | 'background_task' | 'operator';
 export type TaskPhase = 'triage' | 'planning' | 'routing' | 'specialized_agent' | 'validation' | 'hitl' | 'orchestrating' | 'executing' | 'evaluating' | 'brain';
 
 export interface TaskStep {

@@ -4,6 +4,7 @@ import { classifyIntent, finalizeIntentClassification } from '../triage';
 import { AgentRunner } from '../runner';
 import type { MissionTracker } from '../mission-tracker';
 import { createMissionIntegrator } from '../mission-integrator';
+import { getLatestUserTextFromState } from '../tool-routing';
 
 export const createTriageNode = (runner: AgentRunner, eventQueue?: StreamEvent[], missionTracker?: MissionTracker, shouldAbort?: () => boolean) => {
   const integrator = createMissionIntegrator(missionTracker);
@@ -13,7 +14,7 @@ export const createTriageNode = (runner: AgentRunner, eventQueue?: StreamEvent[]
       throw new Error('Execution aborted by user (stop button clicked)');
     }
 
-    integrator.startNode('triage', 'Analyzing user intent and decomposing task');
+    integrator.startNode('triage', 'Analyzing user intent');
 
     // Emit phase change event for triage phase
     if (missionTracker) {
@@ -22,17 +23,13 @@ export const createTriageNode = (runner: AgentRunner, eventQueue?: StreamEvent[]
 
     try {
       runner.telemetry.transition('triage');
-      runner.telemetry.info('Analyzing user intent and decomposing task requirements...');
+      runner.telemetry.info('Analyzing user intent');
 
       // BUG-01 FIX: Do NOT mutate state.messages directly.
       // LangGraph state is immutable — direct mutation bypasses the state reducer
       // and causes corrupted checkpoints, phantom messages, and duplicate messages on replay.
 
-      const lastUserMsg = state.messages.filter(m => {
-        const msg = m as any;
-        return msg.role === 'user' || msg.type === 'human' || msg._getType?.() === 'human';
-      }).pop();
-      const content = lastUserMsg ? (typeof lastUserMsg.content === 'string' ? lastUserMsg.content : JSON.stringify(lastUserMsg.content)) : '';
+      const content = getLatestUserTextFromState(state);
 
       // Pass entire state.messages for context-aware classification
       let classification: IntentClassification;

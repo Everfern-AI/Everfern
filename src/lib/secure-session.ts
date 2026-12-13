@@ -42,6 +42,10 @@ function store(): Store {
 }
 
 export const secureSession = {
+  ready: (): Promise<void> => {
+    if (typeof window === 'undefined') return Promise.resolve();
+    return (window as Window & { __EF_SECURE_SESSION_READY__?: Promise<void> }).__EF_SECURE_SESSION_READY__ ?? Promise.resolve();
+  },
   getItem: (key: string): string | null => store().getItem(key),
   setItem: (key: string, value: string): void => { void store().setItem(key, value); },
   removeItem: (key: string): void => { void store().removeItem(key); },

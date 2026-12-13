@@ -1,6 +1,34 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { HumanMessage } from '@langchain/core/messages';
 import { classifyIntent, classifyIntentHeuristic } from '../triage';
+import { getLatestUserTextFromState } from '../tool-routing';
 import type { AIClient } from '../../../lib/ai-client';
+
+describe('Triage for image attachments', () => {
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,fixture' } } as const;
+
+  it('classifies a direct image question without a classifier model call', async () => {
+    const text = 'what is this image';
+    const messages = [new HumanMessage({ content: [{ type: 'text', text }, image] })];
+    const chat = vi.fn();
+    const userText = getLatestUserTextFromState({ messages });
+
+    expect(userText).toBe(text);
+    await expect(classifyIntent(userText, { chat } as unknown as AIClient, messages))
+      .resolves.toMatchObject({ intent: 'question' });
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it('still classifies work that requires several steps when it includes an image', async () => {
+    const text = 'What is this image? Then build a dashboard based on it.';
+    const messages = [{ role: 'user', content: [{ type: 'text', text }, image] }];
+    const chat = vi.fn().mockResolvedValue({ content: '{"intent":"build"}' });
+
+    await expect(classifyIntent(text, { chat } as unknown as AIClient, messages))
+      .resolves.toMatchObject({ intent: 'build' });
+    expect(chat).toHaveBeenCalledOnce();
+  });
+});
 
 /**
  * Preservation Property Tests - Triage Context Awareness

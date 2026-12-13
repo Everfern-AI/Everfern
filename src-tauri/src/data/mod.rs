@@ -1662,7 +1662,7 @@ fn triage_fallback_recognizes_search_and_list_requests() {
 pub fn triage_route(request: &Value) -> &'static str {
     match request["intent"].as_str() {
         Some("operator") => "operator_coordinator",
-        Some("question" | "conversation" | "research") => "brain",
+        Some("question" | "conversation" | "simple" | "research") => "brain",
         Some("coding" | "build" | "fix") if !project_scale_coding(request) => "coding_specialist",
         Some("automate" | "task") => "debate_chamber",
         _ => "task_decomposer",
@@ -1685,6 +1685,7 @@ fn triage_route_distinguishes_project_scale_and_direct_coding() {
         "task_decomposer"
     );
     assert_eq!(triage_route(&json!({"intent":"research"})), "brain");
+    assert_eq!(triage_route(&json!({"intent":"simple"})), "brain");
     assert_eq!(
         triage_route(&json!({"intent":"automate"})),
         "debate_chamber"

@@ -39,6 +39,7 @@ import type { MissionTracker } from './mission-tracker';
 import { lightweightCheckpointer } from './custom-checkpointer';
 import { saveHitlRequest, getHitlRecord, listHitlRecords } from '../../store/hitl';
 import { toolApprovalStore } from '../../store/tool-approvals';
+import { getLatestUserTextFromState as getLatestUserText } from './tool-routing';
 import * as crypto from 'crypto';
 
 /**
@@ -63,18 +64,6 @@ const getContext = (config: any): ExecutionContext => {
     throw new Error('ExecutionContext missing from graph config. Ensure it is passed in the configurable field.');
   }
   return ctx;
-};
-
-const getLatestUserText = (state: GraphStateType): string => {
-  const messages = state.messages || [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i] as any;
-    const role = msg.role || msg.type || msg._getType?.();
-    if (role === 'user' || role === 'human') {
-      return typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content || '');
-    }
-  }
-  return '';
 };
 
 const SMALL_CODING_HINTS = /\b(typo|rename|one[- ]liner?|one line|quick fix|small fix|tweak|this (line|function|method|file|bug|error|test))\b/i;
@@ -807,8 +796,8 @@ If a specialized agent failed to complete a step, identify the issue and use you
             console.log('[Graph] 🔀 Operator intent detected → operator_coordinator');
             return 'operator_coordinator';
         }
-        if (['question', 'conversation'].includes(intent)) {
-            console.log('[Graph] 🔀 Question or conversation intent detected → brain');
+        if (['question', 'conversation', 'simple'].includes(intent)) {
+            console.log(`[Graph] 🔀 Direct response intent (${intent}) → brain`);
             return 'brain';
         }
         if (isProjectScaleCodingRequest(state)) {
@@ -827,7 +816,7 @@ If a specialized agent failed to complete a step, identify the issue and use you
             console.log('[Graph] 🔀 Complex intent detected → debate_chamber');
             return 'debate_chamber';
         }
-        console.log('[Graph] 🔀 Simple/unknown intent detected → task_decomposer');
+        console.log('[Graph] 🔀 No direct route matched → task_decomposer');
         return 'task_decomposer';
     }, {
         operator_coordinator: 'operator_coordinator',

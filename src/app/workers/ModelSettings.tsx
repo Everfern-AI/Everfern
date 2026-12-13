@@ -12,6 +12,7 @@ import {
   Play, Square, Trash2, Plus, X, ExternalLink, Server, Maximize2, Minimize2,
 } from "lucide-react";
 import { useDesktopCloudSignIn } from "@/lib/use-desktop-cloud-sign-in";
+import { secureSession } from "@/lib/secure-session";
 
 /**
  * AI model and machine settings for the workers settings page.
@@ -65,22 +66,35 @@ const VISION_URL: Record<string, string> = {
 /** Live EverFern Cloud session, with an in-place Google sign-in that never leaves settings. */
 export function useCloudAuth() {
   const [signedIn, setSignedIn] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const onComplete = useCallback(() => setSignedIn(true), []);
   const signIn = useDesktopCloudSignIn(onComplete);
 
   const refresh = useCallback(() => setSignedIn(!!cloudToken()), []);
   useEffect(() => {
-    refresh();
+    let disposed = false;
+    void secureSession.ready().then(() => {
+      if (disposed) return;
+      refresh();
+      setSessionReady(true);
+    });
     window.addEventListener("focus", refresh);
     window.addEventListener("storage", refresh);
-    return () => { window.removeEventListener("focus", refresh); window.removeEventListener("storage", refresh); };
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("storage", refresh);
+    };
   }, [refresh]);
 
-  return { signedIn, ...signIn };
+  return { signedIn, sessionReady, ...signIn };
 }
 
 /** Shown wherever EverFern Cloud is picked without a session. */
 export function CloudGate({ auth, what }: { auth: ReturnType<typeof useCloudAuth>; what: string }) {
+  if (!auth.sessionReady) {
+    return <div className="st-gate" role="status">Checking EverFern Cloud session…</div>;
+  }
   return (
     <div className="st-gate">
       <span className="st-gate-ico">{auth.link && !auth.error ? <LoaderCircle size={16} className="st-spin" /> : <Lock size={16} />}</span>

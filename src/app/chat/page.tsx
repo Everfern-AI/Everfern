@@ -1,5 +1,6 @@
 "use client";
 
+import { secureSession } from '@/lib/secure-session';
 import { Lock as LuLock } from "lucide-react";
 import React, { useState, useRef, useEffect, useCallback, useMemo, KeyboardEvent } from "react";
 import Image from "next/image";
@@ -787,6 +788,7 @@ export default function ChatPage() {
     const [showProjectsPage, setShowProjectsPage] = useState(false);
     const [showAnalyticsPage, setShowAnalyticsPage] = useState(false);
     const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
+    const createProjectFromComposer = useRef(false);
     const [showCustomizeModal, setShowCustomizeModal] = useState(false);
     const [showScheduledTaskModal, setShowScheduledTaskModal] = useState(false);
     const [scheduledTasksRefreshTrigger, setScheduledTasksRefreshTrigger] = useState(0);
@@ -1070,7 +1072,8 @@ export default function ChatPage() {
     useEffect(() => {
         const fetchUsage = async () => {
             try {
-                const sessionStr = localStorage.getItem('everfern_cloud_session');
+                await secureSession.ready();
+                const sessionStr = secureSession.getItem('everfern_cloud_session');
                 const session = safeJsonParse<any>(sessionStr, null);
                 if (!session?.accessToken) return;
                 const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.everfern.app";
@@ -1519,7 +1522,7 @@ export default function ChatPage() {
         setShowLocalSlowWarning(false);
         setDismissedLocalSlowWarning(true);
 
-        const sessionStr = localStorage.getItem('everfern_cloud_session') || localStorage.getItem('everfern_auth_token');
+        const sessionStr = secureSession.getItem('everfern_cloud_session') || secureSession.getItem('everfern_auth_token');
         let session = null;
         try {
             if (sessionStr) session = JSON.parse(sessionStr);
@@ -5397,7 +5400,7 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                                     <button key={model.id} disabled={isDisabled} onClick={() => {
                                         if (isDisabled) return;
                                         if (model.providerType === 'everfern') {
-                                            const sessionStr = localStorage.getItem('everfern_cloud_session');
+                                            const sessionStr = secureSession.getItem('everfern_cloud_session');
                                             const session = safeJsonParse<any>(sessionStr, null);
                                             if (!session?.accessToken) {
                                                 setShowModelSelector(false);
@@ -5490,7 +5493,7 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
             let finalCloudKey = settingsVlmCloudKey.trim() || undefined;
             if (settingsVlmCloudProvider === 'everfern' && !finalCloudKey) {
                 try {
-                    const sessionStr = localStorage.getItem('everfern_cloud_session');
+                    const sessionStr = secureSession.getItem('everfern_cloud_session');
                     const session = safeJsonParse<any>(sessionStr, null);
                     if (session?.accessToken) {
                         finalCloudKey = session.accessToken;
@@ -5860,6 +5863,21 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                                 onMouseLeave={e => e.currentTarget.style.backgroundColor = folderContexts.length === 0 ? "var(--color-bg-selected)" : "transparent"}
                             >
                                 No Project
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    createProjectFromComposer.current = true;
+                                    setShowProjectDropdown(false);
+                                    setShowCreateProjectModal(true);
+                                }}
+                                style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderRadius: 8, border: "none", backgroundColor: "transparent", color: "var(--color-text-primary)", cursor: "pointer", fontSize: 13, textAlign: "left", transition: "0.15s" }}
+                                onMouseEnter={e => e.currentTarget.style.backgroundColor = "var(--color-bg-hover)"}
+                                onMouseLeave={e => e.currentTarget.style.backgroundColor = "transparent"}
+                            >
+                                <PlusIcon width={14} height={14} style={{ flexShrink: 0, color: "var(--color-text-tertiary)" }} />
+                                Create project
                             </button>
 
                             {projects.length > 0 && <div style={{ height: 1, backgroundColor: 'var(--color-border-subtle)', margin: '4px 0' }} />}
@@ -7839,9 +7857,17 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                                                     }
                                                 }
 
-                                                if (msg.role === "user" && msg.content?.startsWith("[Form Response]")) {
+                                                const userText = msg.role === "user" ? toContentString(msg.content) : "";
+                                                if (userText.startsWith("[Form Response]")) {
                                                     return null;
                                                 }
+
+                                                const imageAttachments = msg.role === "user"
+                                                    ? msg.attachments?.filter(a => a.mimeType.startsWith("image/") && a.base64) ?? []
+                                                    : [];
+                                                const fileAttachments = msg.role === "user"
+                                                    ? msg.attachments?.filter(a => !a.mimeType.startsWith("image/") || !a.base64) ?? []
+                                                    : [];
 
                                                 return (
                                                     <motion.div
@@ -7854,14 +7880,24 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                                                         style={{ marginBottom: 28, display: "flex", flexDirection: "column", alignItems: msg.role === "user" ? "flex-end" : "flex-start", width: "100%" }}
                                                     >
 
-                                                        <div className={msg.role === "user" ? "glossy-bubble" : ""} style={{ maxWidth: msg.role === "user" ? "80%" : "100%", width: msg.role === "user" ? "auto" : "100%", padding: msg.role === "user" ? "12px 18px" : "0", borderRadius: msg.role === "user" ? 16 : 0, borderTopRightRadius: msg.role === "user" ? 4 : 0, background: msg.role === "user" ? "var(--color-user-bubble)" : "transparent", border: msg.role === "user" ? "1px solid var(--color-user-bubble-border)" : "none", fontSize: 15, lineHeight: 1.7 }}>
+                                                        {imageAttachments.length > 0 && (
+                                                            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, maxWidth: "80%", marginBottom: userText || fileAttachments.length > 0 ? 8 : 0 }}>
+                                                                {imageAttachments.map(image => (
+                                                                    // Attachments are local data URLs.
+                                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                                    <img key={image.id} src={image.base64} alt={image.name} style={{ display: "block", maxWidth: "min(144px, 100%)", maxHeight: 112, objectFit: "contain", borderRadius: 10, border: "1px solid var(--color-border)" }} />
+                                                                ))}
+                                                            </div>
+                                                        )}
+
+                                                        <div hidden={imageAttachments.length > 0 && !userText && fileAttachments.length === 0} className={msg.role === "user" ? "glossy-bubble" : ""} style={{ maxWidth: msg.role === "user" ? "80%" : "100%", width: msg.role === "user" ? "auto" : "100%", padding: msg.role === "user" ? "12px 18px" : "0", borderRadius: msg.role === "user" ? 16 : 0, borderTopRightRadius: msg.role === "user" ? 4 : 0, background: msg.role === "user" ? "var(--color-user-bubble)" : "transparent", border: msg.role === "user" ? "1px solid var(--color-user-bubble-border)" : "none", fontSize: 15, lineHeight: 1.7 }}>
                                                             {msg.role === "user" ? (
                                                                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                                                                    {msg.attachments && msg.attachments.length > 0 && (
+                                                                    {fileAttachments.length > 0 && (
                                                                         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                                                                            {msg.attachments.map(a => (
+                                                                            {fileAttachments.map(a => (
                                                                                 <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", backgroundColor: "var(--color-bg-subtle)", borderRadius: 8, border: "1px solid var(--color-border)", maxWidth: '100%' }}>
-                                                                                    {a.mimeType.startsWith("image/") && a.base64 ? <div style={{ width: 32, height: 32, borderRadius: 4, backgroundImage: `url(${a.base64})`, backgroundSize: "cover", backgroundPosition: "center", flexShrink: 0 }} /> : <PaperClipIcon width={16} height={16} color="var(--color-text-tertiary)" />}
+                                                                                    <PaperClipIcon width={16} height={16} color="var(--color-text-tertiary)" />
                                                                                     <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                                                                                         <span style={{ fontSize: 12, fontWeight: 500, color: "var(--color-text-primary)", maxWidth: 200, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={a.path || a.name}>{a.name}</span>
                                                                                         <span style={{ fontSize: 10, color: "var(--color-text-tertiary)" }}>{(a.size / 1024).toFixed(1)} KB</span>
@@ -7876,9 +7912,8 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                                                                         </div>
                                                                     )}
                                                                     {(() => {
-                                                                        const msgContentStr = toContentString(msg.content);
-                                                                        if (!msgContentStr) return null;
-                                                                        const parts = msgContentStr.split(/\n\n\[Shared folder context\]\n/);
+                                                                        if (!userText) return null;
+                                                                        const parts = userText.split(/\n\n\[Shared folder context\]\n/);
                                                                         const mainText = parts[0];
                                                                         const folderContextBlock = parts.length > 1 ? parts[1].split("\n\nNote:")[0] : null;
                                                                         const folderLines = folderContextBlock ? folderContextBlock.split('\n').filter(l => l.startsWith('- ')).map(l => l.substring(2).trim()) : [];
@@ -8794,12 +8829,20 @@ Only use the WSL path ${wslPath} as fallback if local execution is not possible.
                 />
                 <CreateProjectModal
                     isOpen={showCreateProjectModal}
-                    onClose={() => setShowCreateProjectModal(false)}
+                    onClose={() => {
+                        createProjectFromComposer.current = false;
+                        setShowCreateProjectModal(false);
+                    }}
                     onCreated={(project) => {
                         setShowCreateProjectModal(false);
                         if (project && (project.id || project.name)) {
-                            handleNewChat();
                             const projId = project.id || crypto.randomUUID();
+                            setProjects(prev => [{ ...project, id: projId }, ...prev.filter(p => p.id !== projId)]);
+                            if (createProjectFromComposer.current) {
+                                setFolderContexts([{ id: projId, path: project.path, name: project.name }]);
+                                return;
+                            }
+                            handleNewChat();
                             setActiveConversationId(projId);
                             activeConversationIdRef.current = projId;
                             setFolderContexts([{ id: projId, path: project.path, name: project.name }]);

@@ -1,4 +1,6 @@
 'use client';
+import { cloudToken } from '@/lib/cloud-vms';
+import { secureSession } from '@/lib/secure-session';
 import { User as LuUser, Sparkles as LuSparkles, Wrench as LuWrench, CircleHelp as LuCircleHelp, Search as LuSearch, X as LuX, Mountain as LuMountain } from "lucide-react";
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -1114,7 +1116,7 @@ const DispatchSection = ({ isCloudUser }: { isCloudUser: boolean }) => {
         if (!isCloudUser) return;
         
         const fetchSessionsAndRestore = async () => {
-            const sessionStr = localStorage.getItem('everfern_cloud_session');
+            const sessionStr = secureSession.getItem('everfern_cloud_session');
             if (!sessionStr) return;
             let session;
             try {
@@ -1174,7 +1176,7 @@ const DispatchSection = ({ isCloudUser }: { isCloudUser: boolean }) => {
             setSessionId(newSessionId);
             setStatus('pending');
 
-            const sessionStr = localStorage.getItem('everfern_cloud_session');
+            const sessionStr = secureSession.getItem('everfern_cloud_session');
             if (!sessionStr) throw new Error("No cloud session found");
             const session = JSON.parse(sessionStr);
             if (!session?.accessToken) throw new Error("No access token found");
@@ -1217,7 +1219,7 @@ const DispatchSection = ({ isCloudUser }: { isCloudUser: boolean }) => {
 
     const handleStopExisting = async (id: string) => {
         try {
-            const sessionStr = localStorage.getItem('everfern_cloud_session');
+            const sessionStr = secureSession.getItem('everfern_cloud_session');
             if (!sessionStr) return;
             const session = JSON.parse(sessionStr);
             if (!session?.accessToken) return;
@@ -2321,7 +2323,7 @@ export default function SettingsPage({
             setIsSavingProfile(false);
         }
     };
-    const [isCloudUser, setIsCloudUser] = useState(false);
+    const [isCloudUser, setIsCloudUser] = useState<boolean | null>(null);
     const [cloudEmail, setCloudEmail] = useState('');
     const [cloudUsage, setCloudUsage] = useState<{
         dailyUsed: number;
@@ -2460,10 +2462,10 @@ export default function SettingsPage({
         }
     }, [settingsEngine, settingsProvider, settingsApiKey]);
 
-    const checkEverFernLogin = (providerId: string): boolean => {
+    const checkEverFernLogin = async (providerId: string): Promise<boolean> => {
         if (providerId === 'everfern') {
-            const sessionStr = localStorage.getItem('everfern_cloud_session') || localStorage.getItem('everfern_auth_token');
-            if (!sessionStr) {
+            await secureSession.ready();
+            if (!cloudToken()) {
                 router.push('/auth');
                 return false;
             }
@@ -2531,20 +2533,24 @@ export default function SettingsPage({
     };
 
     // Cache cloud data to reduce API calls
-    const cloudDataCacheRef = useRef<{ data: any; timestamp: number } | null>(null);
+    const cloudDataCacheRef = useRef<{ token: string; data: any; timestamp: number } | null>(null);
     const CLOUD_DATA_CACHE_MS = 30000; // 30 seconds cache
 
     useEffect(() => {
+        let disposed = false;
         const fetchCloudData = async () => {
             try {
-                const sessionStr = localStorage.getItem('everfern_cloud_session');
+                await secureSession.ready();
+                if (disposed) return;
+                const sessionStr = secureSession.getItem('everfern_cloud_session');
                 if (!sessionStr) {
                     setIsCloudUser(false);
                     setCloudUsage(null);
                     setCloudEmail('');
                     return;
                 }
-                const session = JSON.parse(sessionStr);
+                let session;
+                try { session = JSON.parse(sessionStr); } catch { /* Invalid saved profile. */ }
                 if (!session?.user || !session?.accessToken) {
                     setIsCloudUser(false);
                     setCloudUsage(null);
@@ -2554,18 +2560,18 @@ export default function SettingsPage({
 
                 // Check cache first
                 const now = Date.now();
-                if (cloudDataCacheRef.current && (now - cloudDataCacheRef.current.timestamp) < CLOUD_DATA_CACHE_MS) {
-                    setCloudUsage(cloudDataCacheRef.current.data);
+                const cached = cloudDataCacheRef.current;
+                if (cached && cached.token === session.accessToken && (now - cached.timestamp) < CLOUD_DATA_CACHE_MS) {
+                    setCloudUsage(cached.data);
                     setIsCloudUser(true);
                     setCloudEmail(session.user?.email || '');
                     return;
                 }
 
-                // Skip if page is not visible
-                if (typeof document !== 'undefined' && document.hidden) return;
-
                 setIsCloudUser(true);
                 setCloudEmail(session.user?.email || '');
+                if (cloudDataCacheRef.current?.token !== session.accessToken) setCloudUsage(null);
+                if (document.hidden) return;
 
                 const apiUrl = (process.env.NEXT_PUBLIC_API_URL || 'https://api.everfern.app').replace(/\/$/, '');
                 const res = await fetch(`${apiUrl}/api/user/me`, {
@@ -2588,8 +2594,8 @@ export default function SettingsPage({
                     visionModelDowngraded: data.visionModelDowngraded ?? false,
                 };
 
-                // Update cache
-                cloudDataCacheRef.current = { data: usageData, timestamp: now };
+                if (disposed || cloudToken() !== session.accessToken) return;
+                cloudDataCacheRef.current = { token: session.accessToken, data: usageData, timestamp: now };
                 setCloudUsage(usageData);
             } catch (e) {
                 console.error('Failed to fetch cloud data', e);
@@ -2607,14 +2613,16 @@ export default function SettingsPage({
         document.addEventListener('visibilitychange', handleVisibilityChange);
 
         return () => {
+            disposed = true;
             clearInterval(interval);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
     }, []);
 
     const handleSignOut = async () => {
-        localStorage.removeItem('everfern_cloud_session');
-        localStorage.removeItem('everfern_auth_token');
+        secureSession.removeItem('everfern_cloud_session');
+        secureSession.removeItem('everfern_auth_token');
+        cloudDataCacheRef.current = null;
 
         // Immediately update UI state
         setIsCloudUser(false);
@@ -3005,7 +3013,9 @@ export default function SettingsPage({
                     </button>
                 </div>
 
-                {isCloudUser ? (
+                {isCloudUser === null ? (
+                    <p role="status" style={{ marginTop: 24, fontSize: 12, color: 'var(--color-text-tertiary)' }}>Checking EverFern Cloud session…</p>
+                ) : isCloudUser ? (
                     <div style={{ marginTop: 24, padding: 20, backgroundColor: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 16 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                             <div>
@@ -3201,17 +3211,13 @@ export default function SettingsPage({
                     return (
                         <div
                             key={id}
-                            onClick={() => {
-                                if (id === 'everfern' && !checkEverFernLogin('everfern')) return;
+                            onClick={async () => {
+                                if (id === 'everfern' && !(await checkEverFernLogin('everfern'))) return;
                                 setSettingsEngine(id as 'online' | 'local' | 'everfern');
                                 if (id !== 'online') { setSettingsProvider(null); setSettingsApiKey(''); }
                                 if (id === 'everfern') {
                                     setSettingsProvider('everfern');
-                                    // Use local storage JWT if available
-                                    try {
-                                        const stored = localStorage.getItem('everfern_auth_token');
-                                        if (stored) setSettingsApiKey(stored);
-                                    } catch (e) {}
+                                    setSettingsApiKey(cloudToken());
                                 }
                             }}
                             style={{
@@ -3610,9 +3616,9 @@ export default function SettingsPage({
                                     const isSel = settingsProvider === id;
                                     return (
                                         <div key={id}
-                                            onClick={(e: React.MouseEvent<HTMLDivElement>) => {
+                                            onClick={async (e: React.MouseEvent<HTMLDivElement>) => {
                                                 e.stopPropagation();
-                                                if (id === 'everfern' && !checkEverFernLogin('everfern')) return;
+                                                if (id === 'everfern' && !(await checkEverFernLogin('everfern'))) return;
                                                 setSettingsProvider(id);
                                             }}
                                             style={{
@@ -3949,9 +3955,9 @@ export default function SettingsPage({
                                     const isSel = settingsVlmCloudProvider === id;
                                     return (
                                         <div key={id}
-                                            onClick={(e: React.MouseEvent<HTMLDivElement>) => {
+                                            onClick={async (e: React.MouseEvent<HTMLDivElement>) => {
                                                 e.stopPropagation();
-                                                if (id === 'everfern' && !checkEverFernLogin('everfern')) return;
+                                                if (id === 'everfern' && !(await checkEverFernLogin('everfern'))) return;
                                                 setSettingsVlmCloudProvider(id);
                                                 setSettingsVlmCloudModel(getVisionDefaultModel(id));
                                                 setSettingsVlmCloudUrl(getVisionDefaultBaseUrl(id));
@@ -4075,9 +4081,9 @@ export default function SettingsPage({
                             return (
                                 <div
                                     key={id}
-                                    onClick={() => {
+                                    onClick={async () => {
                                         if (!supportsEmbed) return;
-                                        if (id === 'everfern' && !checkEverFernLogin('everfern')) return;
+                                        if (id === 'everfern' && !(await checkEverFernLogin('everfern'))) return;
                                         setEmbeddingProvider(id);
                                         const prov = EMBEDDING_PROVIDERS.find(p => p.id === id);
                                         if (prov && prov.models.length > 0) setEmbeddingModel(prov.models[0]);
@@ -6003,7 +6009,7 @@ export default function SettingsPage({
             );
             case 'tool-permissions': return <ToolPermissionsSection />;
             case 'privacy': return <PrivacySection />;
-            case 'dispatch': return <DispatchSection isCloudUser={isCloudUser} />;
+            case 'dispatch': return <DispatchSection isCloudUser={isCloudUser === true} />;
             case 'linux-vm': return (
                 <div>
                     <LinuxVMSection />

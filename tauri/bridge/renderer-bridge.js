@@ -33,7 +33,7 @@
   // from Rust, and preserve any changes the preload makes while the refresh is pending.
   var sessionChanged = new Set();
   if (!isOverlay) {
-    invokeRust('ef_secure_session_load').then(function (current) {
+    window.__EF_SECURE_SESSION_READY__ = invokeRust('ef_secure_session_load').then(function (current) {
       Object.keys(secureSession).forEach(function (key) {
         if (!sessionChanged.has(key) && !Object.hasOwn(current, key)) delete secureSession[key];
       });

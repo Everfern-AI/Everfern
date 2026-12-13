@@ -49,7 +49,7 @@ function Segments<T extends string>({ value, onChange, items }: { value: T; onCh
 function AccountTab({ initialSection = 'account' }: { initialSection?: 'account' | 'notifications' }) {
   const [sub, setSub] = useState<"account" | "passwords" | "notifications">(initialSection);
   useEffect(() => setSub(initialSection), [initialSection]);
-  const [session, setSession] = useState<ReturnType<typeof readSession>>(null);
+  const [session, setSession] = useState<ReturnType<typeof readSession> | undefined>(undefined);
   const [prefs, setPrefs] = useState({ email: false, push: false });
   const [saved, setSaved] = useState(true);
   const [justSaved, setJustSaved] = useState(false);
@@ -58,10 +58,15 @@ function AccountTab({ initialSection = 'account' }: { initialSection?: 'account'
   const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
-    const s = readSession();
-    setSession(s);
-    setName(s?.user?.fullName ?? s?.user?.full_name ?? s?.user?.name ?? "");
+    let disposed = false;
+    void secureSession.ready().then(() => {
+      if (disposed) return;
+      const s = readSession();
+      setSession(s);
+      setName(name => name || s?.user?.fullName || s?.user?.full_name || s?.user?.name || "");
+    });
     try { setPrefs({ email: false, push: false, ...JSON.parse(localStorage.getItem(NOTIFY_KEY) || "{}") }); } catch { /* defaults */ }
+    return () => { disposed = true; };
   }, []);
 
   const email = session?.user?.email;
@@ -96,8 +101,8 @@ function AccountTab({ initialSection = 'account' }: { initialSection?: 'account'
             <input className="st-input" aria-label="Your name" value={name} onChange={(e) => { setName(e.target.value); setSaved(false); }} placeholder="Your name" />
           </div>
           <div className="st-row">
-            <div><div className="st-label">Email</div><div className="st-help">{email ?? "Not signed in. Sign in to sync workers across devices."}</div></div>
-            {!email && <a className="st-btn" href="/auth">Sign in</a>}
+            <div><div className="st-label">Email</div><div className="st-help">{session === undefined ? "Checking EverFern Cloud session…" : email ?? "Not signed in. Sign in to sync workers across devices."}</div></div>
+            {session !== undefined && !email && <a className="st-btn" href="/auth">Sign in</a>}
           </div>
         </div>
       )}
@@ -114,7 +119,7 @@ function AccountTab({ initialSection = 'account' }: { initialSection?: 'account'
       {sub === "notifications" && (
         <div className="st-list">
           <div className="st-row">
-            <div><div className="st-label">Email</div><div className="st-help">{email ? `Notifications will be sent to: ${email}` : "Sign in to get email notifications."}</div></div>
+            <div><div className="st-label">Email</div><div className="st-help">{session === undefined ? "Checking EverFern Cloud session…" : email ? `Notifications will be sent to: ${email}` : "Sign in to get email notifications."}</div></div>
             <Toggle label="Email notifications" on={prefs.email && !!email} onChange={(v) => email && set({ email: v })} />
           </div>
           <div className="st-row">
@@ -219,4 +224,5 @@ export function SettingsSheet({ workers, onSaveWorker, onClose, onLogout, initia
 
 export function logoutLocal() {
   secureSession.removeItem(SESSION_KEY);
+  secureSession.removeItem("everfern_auth_token");
 }

@@ -339,7 +339,7 @@ const VALID_TASK_PHASES = new Set<string>([
   'validation', 'hitl', 'orchestrating', 'executing', 'evaluating', 'brain',
 ]);
 const VALID_INTENTS = new Set<string>([
-  'unknown', 'coding', 'research', 'task', 'question',
+  'unknown', 'coding', 'research', 'task', 'simple', 'question',
   'conversation', 'build', 'fix', 'analyze', 'automate',
 ]);
 

@@ -167,8 +167,9 @@ export function evaluateFormula(raw: string, cells: Record<string, string>, seen
   if (/\b(CONSTRUCTOR|PROTOTYPE|__PROTO__|WINDOW|DOCUMENT|GLOBALTHIS|THIS|IMPORT|REQUIRE|PROCESS|FETCH|EVAL|FUNCTION|ALERT|LOCALSTORAGE)\b/.test(e)) return "#ERROR";
   e = e.replace(new RegExp(`\\b(${FN_NAMES})\\s*\\(`, "g"), "__fn.$1(");
   e = e.replace(/\bTRUE\b/g, "true").replace(/\bFALSE\b/g, "false");
-  e = e.replace(/([A-Z]{1,3}[1-9][0-9]{0,4}):([A-Z]{1,3}[1-9][0-9]{0,4})/g, '__range("$1","$2")');
-  e = e.replace(/\b([A-Z]{1,3}[1-9][0-9]{0,4})\b/g, '__cell("$1")');
+  // Ranges and single cells in one pass: a second pass would rewrite the refs inside __range("A1","A5").
+  e = e.replace(/\b([A-Z]{1,3}[1-9][0-9]{0,4})(?::([A-Z]{1,3}[1-9][0-9]{0,4}))?\b/g,
+    (_m, a: string, b?: string) => (b ? `__range("${a}","${b}")` : `__cell("${a}")`));
   e = e.replace(/([0-9.]+)%/g, "($1/100)");
   e = e.replace(/<>/g, "!=").replace(/(?<![<>=!])=(?!=)/g, "==").replace(/\^/g, "**").replace(/&/g, "+");
   e = e.replace(new RegExp(`${STR}(\\d+)${STR}`, "g"), (_m, i) => strings[Number(i)]);

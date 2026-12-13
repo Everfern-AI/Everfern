@@ -19,9 +19,10 @@ INTENT CATEGORIES:
 - research — Web research, searching the internet, investigating topics, booking flights/hotels, trip planning, comparing options, and all browser-based web interaction including opening URLs, Gmail/webmail, Google Docs/Drive, SaaS dashboards, and web forms (NOT desktop automation)
 - automate — Desktop GUI automation: clicking native UI elements, interacting with desktop applications (NOT websites, web apps, Gmail, browser tabs, or browser-based tasks)
 - background_task — Running a silent, scheduled, or cron background agent loop, checking file system/build/lint status in the background
-- question — Answering factual questions, explaining concepts, providing information
+- question — Answering factual questions, explaining concepts, or answering questions about an attached image, including describing it or reading visible text
 - conversation — Greetings, small talk, acknowledgments, follow-ups with no actionable task
-- task — General actionable task that doesn't clearly fit the above (e.g. file organization, file renaming; NOT coding, and NOT trip booking/flight searches)
+- simple — A straightforward one-step request that doesn't fit a more specific category, such as renaming one known file, rewriting a sentence, or converting a unit
+- task — General actionable work that needs multiple steps or coordination (e.g. organizing a folder of files; NOT coding, and NOT trip booking/flight searches)
 
 ROUTING RULES:
 - If the request asks to use the computer, control the screen, click/type in a desktop app, interact with native Windows UI, or perform GUI automation, classify as automate.
@@ -46,6 +47,8 @@ CURRENT USER REQUEST:
 Classify the intent.`;
 
 // ── Helper Functions for Context Awareness ────────────────────────────
+
+const IMAGE_QUESTION = /^(?:what is (?:in )?|what['’]s (?:in )?|(?:please )?describe )(?:this|the) (?:image|photo|picture)[?.!]*$/i;
 
 function isShortAffirmative(message: string): boolean {
   const normalized = message.toLowerCase().trim();
@@ -316,6 +319,16 @@ export async function classifyIntent(
     setIntentCacheEntry(cacheKey, result);
     return result;
   };
+
+  const requestText = targetUserInput.split('\n\n[Shared folder context]\n', 1)[0].trim();
+  if (!operatorMode && IMAGE_QUESTION.test(requestText)) {
+    const latestContent = [...normalized].reverse().find(message => message.role === 'user')?.content;
+    if (Array.isArray(latestContent)
+        && latestContent.some(part => part?.type === 'image_url')
+        && latestContent.every(part => part?.type === 'text' || part?.type === 'image_url')) {
+      return cacheAndReturn({ intent: 'question', confidence: 1, reasoning: 'Direct question about an attached image' });
+    }
+  }
 
   // Check fast classification first (Requirement: short affirmatives context inheritance)
   const fast = await classifyIntentFastForDesktop(targetUserInput, history);
